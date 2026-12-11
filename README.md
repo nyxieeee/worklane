@@ -489,6 +489,8 @@ The Attendance clock is available in the top bar. On an open board or roadmap, t
 
 Use **Download my DTR** in **My records** to save a monthly PDF. Board owners can download a member’s DTR from **Team attendance** for records shared with that board.
 
+For dates before December 11, 2026, members can enter past hours under **My records** and submit their drafts by month. Board owners approve entries or return them with a note under **Team attendance → Review past hours**. Only approved entries appear in the DTR, where they are labeled as manual.
+
 ### 5. Launch Development Server
 ```bash
 npm run dev

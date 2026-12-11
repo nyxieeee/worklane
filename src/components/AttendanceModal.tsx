@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { Calendar, ChevronLeft, ChevronRight, Clock, LogIn, LogOut, Users, X } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { useToastStore } from '../store/useToastStore';
 import AttendanceDtrDownload from './AttendanceDtrDownload';
+import { PastAttendanceEntry, PastAttendanceReview } from './PastAttendance';
 import type { Board } from '../types';
 
 type Punch = 'in' | 'out';
 
 interface Entry {
+  source?: 'clock' | 'manual';
   time_in: string;
   time_out: string | null;
 }
@@ -22,7 +24,7 @@ interface Today {
 interface Report {
   today: string;
   roster: { id: string; name: string; joined_on: string; sharing: boolean }[];
-  daily: { id: string; name: string; sharing: boolean; time_in: string | null; time_out: string | null }[];
+  daily: { id: string; name: string; sharing: boolean; time_in: string | null; time_out: string | null; source?: 'clock' | 'manual' }[];
   presence: { id: string; name: string; time_in: string; online: boolean }[];
   month: { account_id: string; attendance_date: string }[];
 }
@@ -79,26 +81,35 @@ function promptFor(today: Today | null): Punch | null {
   return null;
 }
 
-function AttendanceDialog({ title, onClose, children }: {
+function AttendanceDialog({ title, onClose, toolbar, view, children }: {
   title: string;
   onClose?: () => void;
+  toolbar?: ReactNode;
+  view?: string;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
     return () => element?.close();
   }, []);
 
+  useEffect(() => {
+    if (body.current) body.current.scrollTop = 0;
+  }, [view]);
+
   return (
-    <dialog ref={dialog} className="modal attendance-modal" aria-label={title}
+    <dialog ref={dialog} className={`attendance-modal ${onClose ? '' : 'attendance-reminder'}`} aria-label={title}
       onCancel={event => { event.preventDefault(); onClose?.(); }}>
-      <div className="modal-header">
-        <h2 className="modal-title">{title}</h2>
-        {onClose && <button className="icon-btn" onClick={onClose} aria-label="Close attendance"><X size={16} /></button>}
-      </div>
-      <div className="modal-body">{children}</div>
+      <header className="attendance-header">
+        <span className="attendance-emblem"><Clock size={21} aria-hidden="true" /></span>
+        <h2>{title}</h2>
+        {onClose && <button className="attendance-icon" onClick={onClose} aria-label="Close attendance"><X size={18} /></button>}
+      </header>
+      {toolbar}
+      <div ref={body} className="attendance-body">{children}</div>
     </dialog>
   );
 }
@@ -120,42 +131,47 @@ function AttendanceCalendar({ month, date, today, roster, punches, loading, onDa
   const monthIndex = first.getUTCMonth();
   const dayCount = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
   const changeMonth = (offset: number) => onMonth(new Date(Date.UTC(year, monthIndex + offset, 1)).toISOString().slice(0, 10));
-  const counts = new Map<string, number>();
+  const punchesByDate = new Map<string, Set<string>>();
   for (const punch of punches) {
     if (!activeFilter || activeFilter === punch.account_id) {
-      counts.set(punch.attendance_date, (counts.get(punch.attendance_date) ?? 0) + 1);
+      const accounts = punchesByDate.get(punch.attendance_date) ?? new Set<string>();
+      accounts.add(punch.account_id);
+      punchesByDate.set(punch.attendance_date, accounts);
     }
   }
 
   return (
-    <section aria-label="Attendance calendar">
-      <div className="attendance-controls">
-        <button className="icon-btn" onClick={() => changeMonth(-1)} aria-label="Previous month"><ChevronLeft size={17} /></button>
-        <h3>{monthFormat.format(first)}</h3>
-        <button className="icon-btn" onClick={() => changeMonth(1)} disabled={month >= today.slice(0, 7) + '-01'}
-          aria-label="Next month"><ChevronRight size={17} /></button>
+    <section className="attendance-calendar-panel" aria-label="Attendance calendar">
+      <div className="attendance-calendar-head">
+        <div className="attendance-month">
+          <button className="attendance-icon" onClick={() => changeMonth(-1)} aria-label="Previous month"><ChevronLeft size={17} /></button>
+          <h3>{monthFormat.format(first)}</h3>
+          <button className="attendance-icon" onClick={() => changeMonth(1)} disabled={month >= today.slice(0, 7) + '-01'}
+            aria-label="Next month"><ChevronRight size={17} /></button>
+        </div>
+        <select aria-label="Filter calendar by account" className="text-input" value={activeFilter} onChange={event => setFilter(event.target.value)}>
+          <option value="">All accounts</option>
+          {roster.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+        </select>
       </div>
-      <label className="field-label" htmlFor="attendance-account">Calendar account</label>
-      <select id="attendance-account" className="text-input" value={activeFilter} onChange={event => setFilter(event.target.value)}>
-        <option value="">All accounts</option>
-        {roster.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
-      </select>
       <div className="attendance-calendar">
         {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => <span key={day}>{day}</span>)}
         {Array.from({ length: first.getUTCDay() }, (_, index) => <span key={`blank-${index}`} />)}
         {Array.from({ length: dayCount }, (_, index) => {
           const day = index + 1;
           const value = month.slice(0, 8) + String(day).padStart(2, '0');
-          const total = roster.filter(member => member.sharing && member.joined_on <= value && (!activeFilter || member.id === activeFilter)).length;
-          const count = counts.get(value) ?? 0;
+          const accounts = punchesByDate.get(value);
+          const total = roster.filter(member => member.sharing && (!activeFilter || member.id === activeFilter)
+            && (member.joined_on <= value || accounts?.has(member.id))).length;
+          const count = accounts?.size ?? 0;
           const showCount = !loading && value <= today && total > 0;
           const level = !showCount ? '' : count === 0 ? 'none' : count === total ? 'full' : 'partial';
           return (
-            <button key={value} className={`attendance-day ${level}`} onClick={() => onDate(value)}
+            <button key={value} className={`attendance-day ${level}${value === today ? ' attendance-today' : ''}`} onClick={() => onDate(value)}
               disabled={value > today} aria-pressed={date === value}
               aria-label={`${dateFormat.format(objectDate(value))}${showCount ? `, ${count} of ${total} timed in` : ''}`}>
               <span>{day}</span>
-              {showCount && <small>{count}/{total}</small>}
+              {showCount && <small><i aria-hidden="true" />{count}/{total}</small>}
             </button>
           );
         })}
@@ -235,11 +251,11 @@ function OwnerAttendance({ board, account, today, update, panel, onShowTeam }: {
       </div>
       {!report ? <p role="status">Loading selected date…</p> : (
         <>
-          <p className="attendance-summary">
-            <span>{daily.filter(member => !member.time_out).length} {date === today ? 'timed in' : 'missing time out'}</span>
-            <span>{daily.filter(member => member.time_out).length} timed out</span>
-            <span>{absent.length} {date === today ? 'yet to time in' : 'absent'}</span>
-          </p>
+          <div className="attendance-summary">
+            <div><strong>{daily.filter(member => !member.time_out).length}</strong><span>{date === today ? 'Timed in' : 'Missing time out'}</span></div>
+            <div><strong>{daily.filter(member => member.time_out).length}</strong><span>Timed out</span></div>
+            <div><strong>{absent.length}</strong><span>{date === today ? 'Yet to time in' : 'Absent'}</span></div>
+          </div>
           {daily.length ? (
             <div className="attendance-table-wrap">
               <table className="attendance-table">
@@ -247,7 +263,9 @@ function OwnerAttendance({ board, account, today, update, panel, onShowTeam }: {
                 <tbody>{daily.map(member => (
                   <tr key={member.id}><td>{member.name}</td><td>{formatTime(member.time_in)}</td>
                     <td>{formatTime(member.time_out)}</td><td>{formatDuration(member.time_in, member.time_out)}</td>
-                    <td>{member.time_out ? 'Timed out' : date < today ? 'Missing time out' : 'Timed in'}</td></tr>
+                    <td><span className={`attendance-badge ${member.time_out ? 'is-complete' : date < today ? 'is-missing' : 'is-active'}`}>
+                      {member.source === 'manual' ? 'Manual, approved' : member.time_out ? 'Timed out' : date < today ? 'Missing time out' : 'Timed in'}
+                    </span></td></tr>
                 ))}</tbody>
               </table>
             </div>
@@ -266,6 +284,7 @@ function OwnerAttendance({ board, account, today, update, panel, onShowTeam }: {
           )}
         </>
       )}
+      <PastAttendanceReview boardId={board.id} onApproved={() => setRetry(value => value + 1)} />
       {calendar && <AttendanceDtrDownload today={today} account={account}
         board={{ id: board.id, name: board.name, members: calendar.roster }} />}
       <section>
@@ -295,7 +314,7 @@ function PersonalAttendanceHistory({ today }: { today: string }) {
   useEffect(() => {
     if (date === today) return;
     const controller = new AbortController();
-    const history = supabase.from('daily_attendance').select('attendance_date,time_in,time_out');
+    const history = supabase.from('daily_attendance').select('attendance_date,time_in,time_out,source');
     const request = date ? history.eq('attendance_date', date)
       : history.lt('attendance_date', today).order('attendance_date', { ascending: false }).limit(7);
     void request.abortSignal(controller.signal).then(({ data, error }) => {
@@ -322,7 +341,7 @@ function PersonalAttendanceHistory({ today }: { today: string }) {
               <thead><tr><th>Date</th><th>Time in</th><th>Time out</th><th>Recorded time</th></tr></thead>
               <tbody>{current.entries.map(entry => (
                 <tr key={entry.attendance_date}>
-                  <td>{dateFormat.format(objectDate(entry.attendance_date))}</td>
+                  <td>{dateFormat.format(objectDate(entry.attendance_date))}{entry.source === 'manual' && <small> · Manual, approved</small>}</td>
                   <td>{formatTime(entry.time_in)}</td>
                   <td>{formatTime(entry.time_out)}</td>
                   <td>{formatDuration(entry.time_in, entry.time_out)}</td>
@@ -449,7 +468,10 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
   if (scheduled && !deferred && activeBoardId && today) {
     const label = scheduled === 'in' ? 'Time in' : 'Time out';
     return <AttendanceDialog key={`prompt-${today.today}-${scheduled}`} title={label}>
-      <p>{dateFormat.format(new Date(today.server_now))} · {formatTime(today.server_now)} Manila time</p>
+      <div className="attendance-reminder-time">
+        <strong>{formatTime(today.server_now)}</strong>
+        <span>{dateFormat.format(new Date(today.server_now))} · Manila time</span>
+      </div>
       {scheduled === 'out' && (
         <p>You’ve been timed in for {formatDuration(today.entry?.time_in ?? null, today.server_now)}. Timing out closes today’s record.</p>
       )}
@@ -465,33 +487,46 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
   }
 
   if (!open) return null;
+  const toolbar = configured && teamBoard && (
+    <div className="attendance-toolbar">
+      <nav className="attendance-views" aria-label="Attendance views">
+        <button aria-pressed={shownPanel === 'mine'} onClick={() => setPanel('mine')}><Clock size={15} aria-hidden="true" />My records</button>
+        <button aria-pressed={shownPanel === 'team'} onClick={() => setPanel('team')}><Users size={15} aria-hidden="true" />Team attendance</button>
+        <button aria-pressed={shownPanel === 'calendar'} onClick={() => setPanel('calendar')}><Calendar size={15} aria-hidden="true" />Calendar</button>
+      </nav>
+      {shownPanel !== 'mine' && (
+        <select aria-label="Board or roadmap" className="text-input attendance-board-select" value={teamBoard.id} onChange={event => {
+          setSelection(event.target.value);
+          setConfirmOut(undefined);
+        }}>
+          {ownedBoards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      )}
+    </div>
+  );
+
   return (
-    <AttendanceDialog title="Attendance" onClose={() => { setSelection(undefined); setPanel('mine'); setConfirmOut(undefined); onClose(); }}>
+    <AttendanceDialog title="Attendance" view={shownPanel} toolbar={toolbar}
+      onClose={() => { setSelection(undefined); setPanel('mine'); setConfirmOut(undefined); onClose(); }}>
       {!configured ? <p>Attendance requires a connected Supabase workspace.</p> : (
         <>
-          {teamBoard && (
-            <nav className="attendance-views" aria-label="Attendance views">
-              <button aria-pressed={shownPanel === 'mine'} onClick={() => setPanel('mine')}>My records</button>
-              <button aria-pressed={shownPanel === 'team'} onClick={() => setPanel('team')}>Team attendance</button>
-              <button aria-pressed={shownPanel === 'calendar'} onClick={() => setPanel('calendar')}>Calendar</button>
-            </nav>
-          )}
           {shownPanel === 'mine' ? (
             <>
-              <section aria-label="My attendance today">
+              <section className="attendance-overview" aria-label="My attendance today">
                 <div className="attendance-controls">
                   <h3>Today</h3>
                   {today && <p className="attendance-meta">{dateFormat.format(objectDate(today.today))} · Manila time</p>}
                 </div>
                 {loadFailed ? <p role="alert">Could not load your attendance.</p> : today ? (
                   <>
-                    <p className="attendance-status">{today.entry?.time_out ? 'Timed out for today' : today.entry ? 'Timed in' : personalBoard ? 'Ready to time in' : 'Join a board to time in'}</p>
+                    <p className={`attendance-badge ${today.entry?.time_out ? 'is-complete' : today.entry ? 'is-active' : ''}`}>{today.entry?.time_out ? 'Timed out for today' : today.entry ? 'Timed in' : personalBoard ? 'Ready to time in' : 'Join a board to time in'}</p>
                     <AttendanceTimes entry={today.entry} now={today.server_now} />
                     {personalBoard && !today.entry?.time_out && !confirming && (
                       <button className="btn btn-primary" disabled={saving} onClick={() => {
                         if (!today.entry) void punch('in', personalBoard.id);
                         else setConfirmOut({ date: today.today, boardId: personalBoard.id });
                       }}>
+                        {today.entry ? <LogOut size={15} aria-hidden="true" /> : <LogIn size={15} aria-hidden="true" />}
                         {saving ? 'Saving…' : today.entry ? 'Time out' : 'Time in'}
                       </button>
                     )}
@@ -514,19 +549,13 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
               </section>
               {today && <>
                 <AttendanceDtrDownload today={today.today} account={{ id: userId, name: name || email }} />
+                <PastAttendanceEntry accountId={userId} boards={boards.filter(item => item.createdBy
+                  && item.createdBy.trim().toLowerCase() !== email.trim().toLowerCase())} />
                 <PersonalAttendanceHistory today={today.today} />
               </>}
             </>
           ) : teamBoard && (
             <>
-              <label className="field-label" htmlFor="attendance-board">Board or roadmap</label>
-              <select id="attendance-board" className="text-input" value={teamBoard.id} onChange={event => {
-                setSelection(event.target.value);
-                setConfirmOut(undefined);
-              }}>
-                {ownedBoards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-              <p className="attendance-meta">Manila time · Updates automatically</p>
               {today && <OwnerAttendance key={teamBoard.id} board={teamBoard} account={{ id: userId, name: name || email }} today={today.today} update={update}
                 panel={shownPanel} onShowTeam={() => setPanel('team')} />}
             </>

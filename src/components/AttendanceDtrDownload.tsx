@@ -40,7 +40,7 @@ export default function AttendanceDtrDownload({ today, account, board }: Props) 
         records = data.records;
       } else {
         const { data, error } = await supabase.from('daily_attendance')
-          .select('attendance_date,time_in,time_out')
+          .select('attendance_date,time_in,time_out,source')
           .eq('account_id', account.id)
           .gte('attendance_date', start)
           .lt('attendance_date', nextMonth.toISOString().slice(0, 10))

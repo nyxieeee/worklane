@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 
 export interface DtrRecord {
   attendance_date: string;
+  source?: 'clock' | 'manual';
   time_in: string;
   time_out: string | null;
 }
@@ -35,14 +36,15 @@ export function downloadAttendanceDtr(name: string, month: string, records: DtrR
   autoTable(pdf, {
     startY: tableTop,
     margin: { top: tableTop, bottom: 20 },
-    head: [['Date', 'Time in', 'Time out', 'Recorded duration']],
+    head: [['Date', 'Time in', 'Time out', 'Recorded duration', 'Entry type']],
     body: records.map(record => [
       record.attendance_date,
       timeFormat.format(new Date(record.time_in)),
       record.time_out ? timeFormat.format(new Date(record.time_out)) : 'Pending time out',
       record.time_out ? duration(elapsedSeconds(record)) : 'Pending',
+      record.source === 'manual' ? 'Manual - approved' : 'Clocked',
     ]),
-    foot: [[{ content: 'Total from completed records', colSpan: 3 }, duration(totalSeconds)]],
+    foot: [[{ content: 'Total from completed records', colSpan: 3 }, duration(totalSeconds), '']],
     showFoot: 'lastPage',
     theme: 'striped',
     styles: { fontSize: 10, cellPadding: 3 },
