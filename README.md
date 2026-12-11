@@ -482,7 +482,10 @@ VITE_PIPEDREAM_WEBHOOK_URL=https://eoxxxxxxxxx.m.pipedream.net
 1. Navigate to your [Supabase Dashboard](https://supabase.com/dashboard).
 2. Open the **SQL Editor**.
 3. Copy and run the entire content of [`supabase_schema.sql`](supabase_schema.sql).
-4. *(Optional)* In **Authentication &rarr; URL Configuration**, add your local URL (`http://localhost:5173`) and production domain to the **Redirect URLs**.
+4. Apply the [attendance migrations](supabase/migrations) in filename order. In an existing database, apply only the migrations that have not been run. The daily attendance migration preserves the original punches and uses the first time-in and latest same-day time-out per account when importing earlier records.
+5. *(Optional)* In **Authentication &rarr; URL Configuration**, add your local URL (`http://localhost:5173`) and production domain to the **Redirect URLs**.
+
+The Attendance clock is available in the top bar. On an open board or roadmap, the app prompts for outstanding punches at 9:00 AM and 6:00 PM Manila time. An account starts sharing attendance with a board owner after it opens that board or records a punch from it. The board owner view refreshes automatically, and disconnected board tabs expire from online status after 70 seconds if the app cannot immediately signal their departure.
 
 ### 5. Launch Development Server
 ```bash

@@ -16,6 +16,7 @@ interface Props {
   page?: 'dashboard' | 'board' | 'roadmap';
   title?: string;
   onOpenSearch: () => void;
+  onOpenAttendance: () => void;
   onOpenInbox?: () => void;
   onManageMembers?: () => void;
   onManageEmail?: () => void;
@@ -31,6 +32,7 @@ export default function Topbar({
   page = 'board',
   title,
   onOpenSearch,
+  onOpenAttendance,
   onOpenInbox,
   onManageMembers,
   onManageEmail,
@@ -295,6 +297,17 @@ export default function Topbar({
             <Mail size={15} />
           </motion.button>
         )}
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          className="icon-btn"
+          onClick={onOpenAttendance}
+          title="Attendance"
+          aria-label="Attendance"
+        >
+          <Clock size={16} />
+        </motion.button>
 
         {/* Bell Notifications */}
         <div style={{ position: 'relative' }}>

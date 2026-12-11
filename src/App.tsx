@@ -5,6 +5,7 @@ import Topbar from './components/Topbar';
 import BoardArea from './components/BoardArea';
 import RoadmapView from './components/RoadmapView';
 import CardModal from './components/CardModal';
+import AttendanceModal from './components/AttendanceModal';
 import MembersModal from './components/MembersModal';
 import EmailNotifModal from './components/EmailNotifModal';
 import LoginPage from './components/LoginPage';
@@ -297,6 +298,7 @@ export default function App() {
   const [showCreateRoadmap, setShowCreateRoadmap] = useState(false);
   const [roadmapSource, setRoadmapSource] = useState<{ name: string; cardId: string } | null>(null);
   const [showAddColumn, setShowAddColumn] = useState(false);
+  const [showAttendance, setShowAttendance] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -403,6 +405,7 @@ export default function App() {
   useEffect(() => {
     if (!isAuthenticated) {
       setPage('dashboard');
+      setShowAttendance(false);
       try {
         localStorage.setItem('worklane_current_page_v1', 'dashboard');
         localStorage.removeItem('worklane_current_board_id_v1');
@@ -738,6 +741,7 @@ function saveAlertedSet(key: string, setObj: Set<string>) {
                 <Topbar
                   page="dashboard"
                   onOpenSearch={() => setShowSearch(true)}
+                  onOpenAttendance={() => setShowAttendance(true)}
                   onOpenInbox={() => setShowInbox(s => !s)}
                   onManageMembers={() => setShowMembers(true)}
                   onManageEmail={() => handleOpenSettings('email')}
@@ -774,6 +778,7 @@ function saveAlertedSet(key: string, setObj: Set<string>) {
                 <Topbar
                   page="roadmap"
                   onOpenSearch={() => setShowSearch(true)}
+                  onOpenAttendance={() => setShowAttendance(true)}
                   onOpenSettings={handleOpenSettings}
                   onToggleNotif={() => setNotifOpen(o => !o)}
                   notifOpen={notifOpen}
@@ -819,6 +824,7 @@ function saveAlertedSet(key: string, setObj: Set<string>) {
                 <Topbar
                   page="board"
                   onOpenSearch={() => setShowSearch(true)}
+                  onOpenAttendance={() => setShowAttendance(true)}
                   onOpenInbox={() => setShowInbox(s => !s)}
                   onManageMembers={() => setShowMembers(true)}
                   onManageEmail={() => handleOpenSettings('email')}
@@ -886,6 +892,17 @@ function saveAlertedSet(key: string, setObj: Set<string>) {
         <AddColumnModal
           onClose={() => setShowAddColumn(false)}
           mode="column"
+        />
+      )}
+      {currentUser && (
+        <AttendanceModal
+          key={currentUser.id}
+          userId={currentUser.id}
+          email={currentUser.email}
+          boards={visibleBoards}
+          activeBoardId={page !== 'dashboard' ? currentBoard?.id : undefined}
+          open={showAttendance}
+          onClose={() => setShowAttendance(false)}
         />
       )}
       {showMembers && <MembersModal onClose={() => setShowMembers(false)} />}
