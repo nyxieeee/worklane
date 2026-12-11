@@ -898,6 +898,7 @@ function saveAlertedSet(key: string, setObj: Set<string>) {
         <AttendanceModal
           key={currentUser.id}
           userId={currentUser.id}
+          name={currentUser.name}
           email={currentUser.email}
           boards={visibleBoards}
           activeBoardId={page !== 'dashboard' ? currentBoard?.id : undefined}

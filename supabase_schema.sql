@@ -26,6 +26,7 @@ drop function if exists public.attendance_register_board_owner() cascade;
 drop function if exists public.attendance_register_board_account(text);
 drop table if exists public.attendance_board_accounts cascade;
 drop table if exists public.attendance_board_owners cascade;
+drop function if exists public.attendance_member_dtr(text, uuid, date);
 drop function if exists public.attendance_board_report(text, date, date);
 drop function if exists public.attendance_heartbeat(text, uuid, boolean);
 drop function if exists public.attendance_punch(text, text, date);

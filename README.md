@@ -487,6 +487,8 @@ VITE_PIPEDREAM_WEBHOOK_URL=https://eoxxxxxxxxx.m.pipedream.net
 
 The Attendance clock is available in the top bar. On an open board or roadmap, the app prompts for outstanding punches at 9:00 AM and 6:00 PM Manila time. An account starts sharing attendance with a board owner after it opens that board or records a punch from it. The board owner view refreshes automatically, and disconnected board tabs expire from online status after 70 seconds if the app cannot immediately signal their departure.
 
+Use **Download my DTR** in **My records** to save a monthly PDF. Board owners can download a member’s DTR from **Team attendance** for records shared with that board.
+
 ### 5. Launch Development Server
 ```bash
 npm run dev

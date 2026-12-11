@@ -301,12 +301,13 @@ export default function Topbar({
         <motion.button
           type="button"
           whileTap={{ scale: 0.92 }}
-          className="icon-btn"
+          className={isMobile ? 'icon-btn' : 'btn btn-secondary'}
           onClick={onOpenAttendance}
           title="Attendance"
           aria-label="Attendance"
         >
           <Clock size={16} />
+          {!isMobile && <span>Attendance</span>}
         </motion.button>
 
         {/* Bell Notifications */}

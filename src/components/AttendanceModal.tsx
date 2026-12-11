@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { useToastStore } from '../store/useToastStore';
+import AttendanceDtrDownload from './AttendanceDtrDownload';
 import type { Board } from '../types';
 
 type Punch = 'in' | 'out';
@@ -30,6 +31,7 @@ interface Props {
   boards: Board[];
   activeBoardId?: string;
   userId: string;
+  name: string;
   email: string;
   open: boolean;
   onClose: () => void;
@@ -43,6 +45,26 @@ const monthFormat = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month:
 
 function formatTime(value: string | null) {
   return value ? timeFormat.format(new Date(value)) : '—';
+}
+
+function formatDuration(start: string | null, end: string | null) {
+  if (!start || !end) return '—';
+  const seconds = Math.max(0, Math.floor((Date.parse(end) - Date.parse(start)) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m${seconds % 60 ? ` ${seconds % 60}s` : ''}`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function AttendanceTimes({ entry, now }: { entry: Entry | null; now?: string }) {
+  return (
+    <dl className="attendance-times">
+      <div><dt>Time in</dt><dd>{formatTime(entry?.time_in ?? null)}</dd></div>
+      <div><dt>Time out</dt><dd>{formatTime(entry?.time_out ?? null)}</dd></div>
+      <div><dt>{entry?.time_out || !entry ? 'Recorded time' : 'Elapsed time'}</dt>
+        <dd>{formatDuration(entry?.time_in ?? null, entry?.time_out ?? now ?? null)}</dd></div>
+    </dl>
+  );
 }
 
 function objectDate(value: string) {
@@ -143,7 +165,11 @@ function AttendanceCalendar({ month, date, today, roster, punches, loading, onDa
   );
 }
 
-function OwnerAttendance({ boardId, today, update }: { boardId: string; today: string; update: number }) {
+function OwnerAttendance({ board, account, today, update, panel, onShowTeam }: {
+  board: Board; account: { id: string; name: string }; today: string; update: number;
+  panel: 'team' | 'calendar'; onShowTeam: () => void;
+}) {
+  const boardId = board.id;
   const [selection, setSelection] = useState<string>();
   const [selectedMonth, setSelectedMonth] = useState<string>();
   const date = selection ?? today;
@@ -194,41 +220,54 @@ function OwnerAttendance({ boardId, today, update }: { boardId: string; today: s
     setSelectedMonth(value.slice(0, 7) + '-01');
   }
 
+  if (panel === 'calendar') return calendar && (
+    <AttendanceCalendar month={month} date={date} today={today} roster={calendar.roster}
+      punches={punches?.month ?? []} loading={!punches} onMonth={setSelectedMonth}
+      onDate={value => { selectDate(value); onShowTeam(); }} />
+  );
+
   return (
     <>
       <div className="attendance-controls">
-        <h3>Daily attendance</h3>
+        <h3>{date === today ? 'Team attendance today' : 'Team attendance'}</h3>
         <label>Date <input type="date" className="text-input" value={date} max={today}
           onChange={event => { if (event.target.value && event.target.value <= today) selectDate(event.target.value); }} /></label>
       </div>
       {!report ? <p role="status">Loading selected date…</p> : (
         <>
+          <p className="attendance-summary">
+            <span>{daily.filter(member => !member.time_out).length} {date === today ? 'timed in' : 'missing time out'}</span>
+            <span>{daily.filter(member => member.time_out).length} timed out</span>
+            <span>{absent.length} {date === today ? 'yet to time in' : 'absent'}</span>
+          </p>
           {daily.length ? (
             <div className="attendance-table-wrap">
               <table className="attendance-table">
-                <thead><tr><th>Account</th><th>Time in</th><th>Time out</th><th>Status</th></tr></thead>
+                <thead><tr><th>Member</th><th>Time in</th><th>Time out</th><th>Recorded time</th><th>Status</th></tr></thead>
                 <tbody>{daily.map(member => (
                   <tr key={member.id}><td>{member.name}</td><td>{formatTime(member.time_in)}</td>
-                    <td>{formatTime(member.time_out)}</td><td>{member.time_out ? 'Timed Out' : date < today ? 'Missing Time Out' : 'Timed In'}</td></tr>
+                    <td>{formatTime(member.time_out)}</td><td>{formatDuration(member.time_in, member.time_out)}</td>
+                    <td>{member.time_out ? 'Timed out' : date < today ? 'Missing time out' : 'Timed in'}</td></tr>
                 ))}</tbody>
               </table>
             </div>
           ) : <p>No time-ins on this date.</p>}
-          <section>
-            <h4>Absent ({absent.length})</h4>
-            {absent.length > 0 ? <ul className="attendance-account-list">{absent.map(member => <li key={member.id}>{member.name}</li>)}</ul>
-              : <p>No absences recorded.</p>}
-          </section>
+          {absent.length > 0 && (
+            <details>
+              <summary>{date === today ? 'Yet to time in' : 'Absent'} ({absent.length})</summary>
+              <ul className="attendance-account-list">{absent.map(member => <li key={member.id}>{member.name}</li>)}</ul>
+            </details>
+          )}
           {unconfirmed.length > 0 && (
-            <section>
-              <h4>Awaiting first board visit ({unconfirmed.length})</h4>
+            <details>
+              <summary>Awaiting first board visit ({unconfirmed.length})</summary>
               <ul className="attendance-account-list">{unconfirmed.map(member => <li key={member.id}>{member.name}</li>)}</ul>
-            </section>
+            </details>
           )}
         </>
       )}
-      {calendar && <AttendanceCalendar month={month} date={date} today={today} roster={calendar.roster}
-        punches={punches?.month ?? []} loading={!punches} onMonth={setSelectedMonth} onDate={selectDate} />}
+      {calendar && <AttendanceDtrDownload today={today} account={account}
+        board={{ id: board.id, name: board.name, members: calendar.roster }} />}
       <section>
         <h3>Today's timed-in accounts</h3>
         {calendar?.presence.length ? (
@@ -247,49 +286,76 @@ function OwnerAttendance({ boardId, today, update }: { boardId: string; today: s
 
 function PersonalAttendanceHistory({ today }: { today: string }) {
   const [date, setDate] = useState('');
-  const [result, setResult] = useState<{ date: string; entry: Entry | null; error: boolean }>();
+  const [result, setResult] = useState<{
+    key: string; entries: (Entry & { attendance_date: string })[]; error: boolean;
+  }>();
+  const key = `${today}/${date}`;
+  const current = result?.key === key ? result : undefined;
 
   useEffect(() => {
-    if (!date || date === today) return;
+    if (date === today) return;
     const controller = new AbortController();
-    void supabase.from('daily_attendance').select('time_in,time_out').eq('attendance_date', date)
-      .abortSignal(controller.signal).maybeSingle().then(({ data, error }) => {
-        if (!controller.signal.aborted) setResult({ date, entry: data, error: !!error });
-      });
+    const history = supabase.from('daily_attendance').select('attendance_date,time_in,time_out');
+    const request = date ? history.eq('attendance_date', date)
+      : history.lt('attendance_date', today).order('attendance_date', { ascending: false }).limit(7);
+    void request.abortSignal(controller.signal).then(({ data, error }) => {
+      if (!controller.signal.aborted) setResult({ key, entries: data ?? [], error: !!error });
+    });
     return () => controller.abort();
-  }, [date, today]);
+  }, [date, key, today]);
 
   return (
     <section>
-      <h3>My attendance history</h3>
-      <label className="field-label" htmlFor="attendance-history-date">Past date</label>
-      <input id="attendance-history-date" type="date" className="text-input" value={date} max={today}
-        onChange={event => { setResult(undefined); setDate(event.target.value); }} />
-      {date && (
-        <p role={result?.error ? 'alert' : 'status'}>
-          {date === today ? 'Today’s record is shown above.' : result?.date !== date ? 'Loading…'
-            : result.error ? 'Could not load this record.' : result.entry
-            ? `Time in ${formatTime(result.entry.time_in)} · Time out ${formatTime(result.entry.time_out)}`
-            : 'No attendance record for this date.'}
-        </p>
-      )}
+      <div className="attendance-controls">
+        <h3>{date ? 'Attendance history' : 'Recent records'}</h3>
+        <label>Find a date <input type="date" className="text-input" value={date} max={today}
+          onChange={event => setDate(event.target.value)} /></label>
+        {date && <button className="btn btn-secondary" onClick={() => setDate('')}>Show recent</button>}
+      </div>
+      {date === today ? <p>Today’s record is shown above.</p>
+        : !current ? <p role="status">Loading records…</p>
+        : current.error ? <p role="alert">Could not load your attendance history.</p>
+        : !current.entries.length ? <p>{date ? 'No attendance record for this date.' : 'No past attendance records yet.'}</p>
+        : (
+          <div className="attendance-table-wrap">
+            <table className="attendance-table">
+              <thead><tr><th>Date</th><th>Time in</th><th>Time out</th><th>Recorded time</th></tr></thead>
+              <tbody>{current.entries.map(entry => (
+                <tr key={entry.attendance_date}>
+                  <td>{dateFormat.format(objectDate(entry.attendance_date))}</td>
+                  <td>{formatTime(entry.time_in)}</td>
+                  <td>{formatTime(entry.time_out)}</td>
+                  <td>{formatDuration(entry.time_in, entry.time_out)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
     </section>
   );
 }
 
-export default function AttendanceModal({ boards, activeBoardId, userId, email, open, onClose }: Props) {
+export default function AttendanceModal({ boards, activeBoardId, userId, name, email, open, onClose }: Props) {
   const configured = isSupabaseConfigured();
   const showToast = useToastStore(state => state.showToast);
   const [selection, setSelection] = useState<string>();
+  const [panel, setPanel] = useState<'mine' | 'team' | 'calendar'>('mine');
+  const [confirmOut, setConfirmOut] = useState<{ date: string; boardId: string }>();
+  const [remindAt, setRemindAt] = useState(0);
   const [today, setToday] = useState<Today | null>(null);
   const [update, invalidate] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
   const [punchError, setPunchError] = useState('');
   const [saving, setSaving] = useState(false);
   const channel = useRef<BroadcastChannel | undefined>(undefined);
-  const board = boards.find(item => item.id === (selection ?? activeBoardId)) ?? boards[0];
-  const isOwner = board?.createdBy?.trim().toLowerCase() === email.trim().toLowerCase();
+  const personalBoard = boards.find(item => item.id === activeBoardId) ?? boards[0];
+  const ownedBoards = boards.filter(item => item.createdBy?.trim().toLowerCase() === email.trim().toLowerCase());
+  const teamBoard = ownedBoards.find(item => item.id === (selection ?? activeBoardId)) ?? ownedBoards[0];
+  const shownPanel = teamBoard ? panel : 'mine';
+  const confirming = confirmOut?.date === today?.today && confirmOut?.boardId === personalBoard?.id
+    && !!today?.entry && !today.entry.time_out;
   const scheduled = activeBoardId ? promptFor(today) : null;
+  const deferred = scheduled === 'out' && today && Date.parse(today.server_now) < remindAt;
   const watching = configured && !!(activeBoardId || open);
 
   useEffect(() => {
@@ -369,6 +435,7 @@ export default function AttendanceModal({ boards, activeBoardId, userId, email, 
       });
       if (error) throw error;
       setToday(data);
+      setConfirmOut(undefined);
       showToast(action === 'in' ? 'Time in recorded.' : 'Time out recorded.', 'success');
       channel.current?.postMessage('refresh');
     } catch {
@@ -379,47 +446,91 @@ export default function AttendanceModal({ boards, activeBoardId, userId, email, 
     }
   }
 
-  if (scheduled && activeBoardId && today) {
+  if (scheduled && !deferred && activeBoardId && today) {
     const label = scheduled === 'in' ? 'Time in' : 'Time out';
     return <AttendanceDialog key={`prompt-${today.today}-${scheduled}`} title={label}>
       <p>{dateFormat.format(new Date(today.server_now))} · {formatTime(today.server_now)} Manila time</p>
+      {scheduled === 'out' && (
+        <p>You’ve been timed in for {formatDuration(today.entry?.time_in ?? null, today.server_now)}. Timing out closes today’s record.</p>
+      )}
       {punchError && <p role="alert">{punchError}</p>}
-      <button className="btn btn-primary" disabled={saving} onClick={() => punch(scheduled, activeBoardId)}>
-        {saving ? 'Saving…' : punchError ? `Retry ${label.toLowerCase()}` : label}
-      </button>
+      <div className="attendance-actions">
+        {scheduled === 'out' && <button className="btn btn-secondary" disabled={saving}
+          onClick={() => setRemindAt(Date.parse(today.server_now) + 15 * 60_000)}>Remind me in 15 min</button>}
+        <button className="btn btn-primary" disabled={saving} onClick={() => punch(scheduled, activeBoardId)}>
+          {saving ? 'Saving…' : scheduled === 'out' ? 'Confirm time out' : label}
+        </button>
+      </div>
     </AttendanceDialog>;
   }
 
   if (!open) return null;
   return (
-    <AttendanceDialog title="Attendance" onClose={() => { setSelection(undefined); onClose(); }}>
-      {!configured ? <p>Attendance requires a connected Supabase workspace.</p> : !board ? (
-        <p>Create or join a board to use attendance.</p>
-      ) : (
+    <AttendanceDialog title="Attendance" onClose={() => { setSelection(undefined); setPanel('mine'); setConfirmOut(undefined); onClose(); }}>
+      {!configured ? <p>Attendance requires a connected Supabase workspace.</p> : (
         <>
-          <label className="field-label" htmlFor="attendance-board">Board or roadmap</label>
-          <select id="attendance-board" className="text-input" value={board.id} disabled={saving}
-            onChange={event => setSelection(event.target.value)}>
-            {boards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-          <section>
-            <h3>My attendance today</h3>
-            <div className="attendance-controls">
-              {loadFailed ? <p role="alert">Could not load your attendance.</p> : today ? (
-                <p>Time in {formatTime(today.entry?.time_in ?? null)} · Time out {formatTime(today.entry?.time_out ?? null)} · Manila time</p>
-              ) : <p role="status">Loading attendance…</p>}
-              {today && !today.entry?.time_out && !loadFailed && (
-                <button className="btn btn-primary" disabled={saving} onClick={() => punch(today.entry ? 'out' : 'in', board.id)}>
-                  {saving ? 'Saving…' : today.entry ? 'Time out' : 'Time in'}
-                </button>
-              )}
-            </div>
-            {today?.missed_time_out && <p>There is a past attendance record with a missing time-out.</p>}
-            {punchError && <p role="alert">{punchError}</p>}
-          </section>
-          {today && (isOwner
-            ? <OwnerAttendance key={board.id} boardId={board.id} today={today.today} update={update} />
-            : <PersonalAttendanceHistory today={today.today} />)}
+          {teamBoard && (
+            <nav className="attendance-views" aria-label="Attendance views">
+              <button aria-pressed={shownPanel === 'mine'} onClick={() => setPanel('mine')}>My records</button>
+              <button aria-pressed={shownPanel === 'team'} onClick={() => setPanel('team')}>Team attendance</button>
+              <button aria-pressed={shownPanel === 'calendar'} onClick={() => setPanel('calendar')}>Calendar</button>
+            </nav>
+          )}
+          {shownPanel === 'mine' ? (
+            <>
+              <section aria-label="My attendance today">
+                <div className="attendance-controls">
+                  <h3>Today</h3>
+                  {today && <p className="attendance-meta">{dateFormat.format(objectDate(today.today))} · Manila time</p>}
+                </div>
+                {loadFailed ? <p role="alert">Could not load your attendance.</p> : today ? (
+                  <>
+                    <p className="attendance-status">{today.entry?.time_out ? 'Timed out for today' : today.entry ? 'Timed in' : personalBoard ? 'Ready to time in' : 'Join a board to time in'}</p>
+                    <AttendanceTimes entry={today.entry} now={today.server_now} />
+                    {personalBoard && !today.entry?.time_out && !confirming && (
+                      <button className="btn btn-primary" disabled={saving} onClick={() => {
+                        if (!today.entry) void punch('in', personalBoard.id);
+                        else setConfirmOut({ date: today.today, boardId: personalBoard.id });
+                      }}>
+                        {saving ? 'Saving…' : today.entry ? 'Time out' : 'Time in'}
+                      </button>
+                    )}
+                    {personalBoard && confirming && (
+                      <div className="attendance-confirm" role="group" aria-label="Confirm time out">
+                        <h4>Time out now?</h4>
+                        <p>You’ve been timed in for {formatDuration(today.entry?.time_in ?? null, today.server_now)}. Timing out closes today’s record. You can time in again tomorrow.</p>
+                        <div className="attendance-actions">
+                          <button className="btn btn-secondary" autoFocus disabled={saving} onClick={() => setConfirmOut(undefined)}>Stay timed in</button>
+                          <button className="btn btn-primary" disabled={saving} onClick={() => punch('out', personalBoard.id)}>
+                            {saving ? 'Saving…' : 'Confirm time out'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : <p role="status">Loading attendance…</p>}
+                {punchError && <p role="alert">{punchError}</p>}
+                {today?.missed_time_out && <p className="attendance-meta">A past attendance record is missing a time-out.</p>}
+              </section>
+              {today && <>
+                <AttendanceDtrDownload today={today.today} account={{ id: userId, name: name || email }} />
+                <PersonalAttendanceHistory today={today.today} />
+              </>}
+            </>
+          ) : teamBoard && (
+            <>
+              <label className="field-label" htmlFor="attendance-board">Board or roadmap</label>
+              <select id="attendance-board" className="text-input" value={teamBoard.id} onChange={event => {
+                setSelection(event.target.value);
+                setConfirmOut(undefined);
+              }}>
+                {ownedBoards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+              <p className="attendance-meta">Manila time · Updates automatically</p>
+              {today && <OwnerAttendance key={teamBoard.id} board={teamBoard} account={{ id: userId, name: name || email }} today={today.today} update={update}
+                panel={shownPanel} onShowTeam={() => setPanel('team')} />}
+            </>
+          )}
         </>
       )}
     </AttendanceDialog>
