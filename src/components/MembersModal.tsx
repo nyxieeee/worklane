@@ -949,11 +949,11 @@ export default function MembersModal({ onClose }: Props) {
                             whileTap={{ scale: 0.96 }}
                             type="button"
                             className="btn btn-primary"
-                            onClick={() => handleCopyInviteLink(role)}
+                            onClick={() => handleCopyInviteLink(role === 'admin' ? 'member' : role)}
                             style={{ alignSelf: 'flex-start', fontSize: 11.5, padding: '5px 12px', gap: 6, marginTop: 4 }}
                           >
                             <Copy size={12} />
-                            <span>Copy Invite Link (as {role})</span>
+                            <span>Copy Invite Link (as {role === 'admin' ? 'member' : role})</span>
                           </motion.button>
                         </div>
                       ) : (
@@ -1217,13 +1217,13 @@ export default function MembersModal({ onClose }: Props) {
                       <span>Invite to Worklane & Join Board</span>
                     </div>
                     <p style={{ margin: 0, fontSize: 11.5, color: 'hsl(var(--muted-foreground))', lineHeight: 1.45 }}>
-                      Anyone with this link who registers or signs in with Google will automatically join this board.
+                      Anyone with this link can join. The owner can grant admin access directly in Members.
                     </p>
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 8, alignItems: 'center', marginTop: 2, position: 'relative' }}>
                       <NeumorphicSelect
                         value={inviteRole}
-                        options={isOwner ? OWNER_ROLE_OPTIONS : ADMIN_ROLE_OPTIONS}
+                        options={ADMIN_ROLE_OPTIONS}
                         onChange={setInviteRole}
                         size="sm"
                         placement="top"

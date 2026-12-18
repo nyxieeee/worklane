@@ -181,8 +181,8 @@ function AttendanceCalendar({ month, date, today, roster, punches, loading, onDa
   );
 }
 
-function OwnerAttendance({ board, account, today, update, panel, onShowTeam }: {
-  board: Board; account: { id: string; name: string }; today: string; update: number;
+function TeamAttendance({ isOwner, board, account, today, update, panel, onShowTeam }: {
+  isOwner: boolean; board: Board; account: { id: string; name: string }; today: string; update: number;
   panel: 'team' | 'calendar'; onShowTeam: () => void;
 }) {
   const boardId = board.id;
@@ -284,8 +284,8 @@ function OwnerAttendance({ board, account, today, update, panel, onShowTeam }: {
           )}
         </>
       )}
-      <PastAttendanceReview boardId={board.id} onApproved={() => setRetry(value => value + 1)} />
-      {calendar && <AttendanceDtrDownload today={today} account={account}
+      {isOwner && <PastAttendanceReview boardId={board.id} onApproved={() => setRetry(value => value + 1)} />}
+      {isOwner && calendar && <AttendanceDtrDownload today={today} account={account}
         board={{ id: board.id, name: board.name, members: calendar.roster }} />}
       <section>
         <h3>Today's timed-in accounts</h3>
@@ -368,8 +368,12 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
   const [saving, setSaving] = useState(false);
   const channel = useRef<BroadcastChannel | undefined>(undefined);
   const personalBoard = boards.find(item => item.id === activeBoardId) ?? boards[0];
-  const ownedBoards = boards.filter(item => item.createdBy?.trim().toLowerCase() === email.trim().toLowerCase());
-  const teamBoard = ownedBoards.find(item => item.id === (selection ?? activeBoardId)) ?? ownedBoards[0];
+  const identity = email.trim().toLowerCase();
+  const owns = (item: Board) => !!identity && item.createdBy?.trim().toLowerCase() === identity;
+  const teamBoards = boards.filter(item => owns(item) || (identity && item.members?.some(
+    member => member.role === 'admin' && member.email?.trim().toLowerCase() === identity
+  )));
+  const teamBoard = teamBoards.find(item => item.id === (selection ?? activeBoardId)) ?? teamBoards[0];
   const shownPanel = teamBoard ? panel : 'mine';
   const confirming = confirmOut?.date === today?.today && confirmOut?.boardId === personalBoard?.id
     && !!today?.entry && !today.entry.time_out;
@@ -499,7 +503,7 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
           setSelection(event.target.value);
           setConfirmOut(undefined);
         }}>
-          {ownedBoards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {teamBoards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       )}
     </div>
@@ -549,14 +553,14 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
               </section>
               {today && <>
                 <AttendanceDtrDownload today={today.today} account={{ id: userId, name: name || email }} />
-                <PastAttendanceEntry accountId={userId} boards={boards.filter(item => item.createdBy
+                <PastAttendanceEntry today={today.today} activeBoardId={activeBoardId} accountId={userId} boards={boards.filter(item => item.createdBy
                   && item.createdBy.trim().toLowerCase() !== email.trim().toLowerCase())} />
                 <PersonalAttendanceHistory today={today.today} />
               </>}
             </>
           ) : teamBoard && (
             <>
-              {today && <OwnerAttendance key={teamBoard.id} board={teamBoard} account={{ id: userId, name: name || email }} today={today.today} update={update}
+              {today && <TeamAttendance isOwner={owns(teamBoard)} key={teamBoard.id} board={teamBoard} account={{ id: userId, name: name || email }} today={today.today} update={update}
                 panel={shownPanel} onShowTeam={() => setPanel('team')} />}
             </>
           )}

@@ -638,7 +638,7 @@ function saveAlertedSet(key: string, setObj: Set<string>) {
       <div className="app-layout">
         <InviteLandingPage
           boardId={pendingInvite.boardId}
-          role={pendingInvite.role}
+          role={pendingInvite.role === 'observer' ? 'observer' : 'member'}
           onAcceptJoin={(boardId) => {
             try {
               localStorage.removeItem('worklane_pending_invite');

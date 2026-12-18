@@ -16,7 +16,7 @@ export function parseCSV(text: string): string[][] {
     if (ch === '"') {
       if (quoted && text[i + 1] === '"') { field += '"'; i++; }
       else if (quoted || !field.trim()) quoted = !quoted;
-      else throw new Error('Unexpected quote in CSV. Export the BOQ as a standard CSV file.');
+      else throw new Error('Unexpected quote in CSV. Export the data as a standard CSV file.');
     } else if (ch === ',' && !quoted) { row.push(field.trim()); field = ''; }
     else if ((ch === '\n' || ch === '\r') && !quoted) {
       if (ch === '\r' && text[i + 1] === '\n') i++;

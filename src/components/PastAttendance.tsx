@@ -1,3 +1,5 @@
+import { parseCSV } from '../imports/boq';
+import { parseAttendance, type Hours } from '../imports/attendance';
 import { useEffect, useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 import type { Board } from '../types';
@@ -9,14 +11,12 @@ type Request = {
   attendance_date: string;
   time_in: string;
   time_out: string;
-  note: string;
+  note: string | null;
   status: 'draft' | 'pending' | 'returned' | 'approved';
   review_note: string | null;
   profile?: { name: string | null; email: string };
 };
-type Fields = { date: string; timeIn: string; timeOut: string; note: string };
-const emptyFields: Fields = { date: '', timeIn: '', timeOut: '', note: '' };
-const lastPastDate = '2026-12-10';
+const emptyFields: Hours = { date: '', timeIn: '', timeOut: '' };
 const columns = 'id,board_id,account_id,attendance_date,time_in,time_out,note,status,review_note';
 const statusLabel = { draft: 'Draft', pending: 'Awaiting approval', returned: 'Returned', approved: 'Approved' };
 
@@ -66,9 +66,12 @@ function useRequests(key: string, accountId?: string, month?: string) {
   return { result: result?.key === key ? result : undefined, reload: () => refresh(value => value + 1) };
 }
 
-export function PastAttendanceEntry({ boards, accountId }: { boards: Board[]; accountId: string }) {
+export function PastAttendanceEntry({ boards, accountId, today, activeBoardId }: {
+  today: string; activeBoardId?: string; boards: Board[]; accountId: string }) {
   const [open, setOpen] = useState(false);
-  const [boardId, setBoardId] = useState('');
+  const [boardId, setBoardId] = useState(activeBoardId);
+  const lastPastDate = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  const [upload, setUpload] = useState<Hours[]>([]);
   const board = boards.find(item => item.id === boardId) ?? boards[0];
   const [month, setMonth] = useState(lastPastDate.slice(0, 7));
   const [fields, setFields] = useState(emptyFields);
@@ -84,12 +87,55 @@ export function PastAttendanceEntry({ boards, accountId }: { boards: Board[]; ac
     setBusy(true);
     try {
       const { error } = await supabase.rpc('attendance_backfill_save', {
-        p_board_id: board.id, p_date: fields.date, p_in: fields.timeIn, p_out: fields.timeOut, p_note: fields.note,
+        p_board_id: board.id, p_date: fields.date, p_in: fields.timeIn, p_out: fields.timeOut, p_note: null,
       });
       if (error) throw error;
       setMonth(fields.date.slice(0, 7));
       setFields(emptyFields);
       setFeedback({ error: false, text: 'Draft saved. Submit the month when you’re ready.' });
+      reload();
+    } catch (error) {
+      setFeedback({ error: true, text: messageFrom(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function readFiles(files: File[]) {
+    setBusy(true);
+    setFeedback(undefined);
+    setUpload([]);
+    try {
+      if (files.length > 366 || files.reduce((sum, file) => sum + file.size, 0) > 1024 * 1024)
+        throw new Error('Choose up to 366 CSV files totaling at most 1 MB.');
+      const rows = (await Promise.all(files.map(async file => {
+          try {
+            return parseAttendance(parseCSV(await file.text()), today);
+          } catch (error) {
+            throw new Error(file.name + ' — ' + messageFrom(error));
+          }
+        }))).flat().sort((a, b) => a.date.localeCompare(b.date));
+      if (rows.length > 366) throw new Error('Upload up to 366 days at a time.');
+      const duplicate = rows.find((row, i) => rows[i - 1]?.date === row.date);
+      if (duplicate) throw new Error(`Duplicate date across files — ${duplicate.date}.`);
+      setUpload(rows);
+    } catch (error) {
+      setFeedback({ error: true, text: messageFrom(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importDrafts() {
+    if (!board || busy || !upload.length) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc('attendance_backfill_import', { p_board_id: board.id, p_rows: upload });
+      if (error) throw error;
+      const months = [...new Set(upload.map(row => row.date.slice(0, 7)))];
+      setMonth(months[0]);
+      setFeedback({ error: false, text: `Saved ${upload.length} draft(s). Submit each month for approval — ${months.join(', ')}.` });
+      setUpload([]);
       reload();
     } catch (error) {
       setFeedback({ error: true, text: messageFrom(error) });
@@ -131,10 +177,10 @@ export function PastAttendanceEntry({ boards, accountId }: { boards: Board[]; ac
 
   return (
     <details className="attendance-dtr" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>Enter past hours</summary>
+      <summary>Update DTR · Manual entry or CSV upload</summary>
       {open && (
         <>
-          <p>Enter hours before December 11, 2026, in Manila time. Approved entries appear in your DTR.</p>
+          <p>Add missing days through yesterday in Manila time. Approved entries appear in your DTR.</p>
           {board ? (
             <form onSubmit={save} className="attendance-backfill-form">
               <label>Reviewing board
@@ -150,10 +196,32 @@ export function PastAttendanceEntry({ boards, accountId }: { boards: Board[]; ac
                 <label>Time out<input className="text-input" type="time" required disabled={busy}
                   value={fields.timeOut} onChange={event => setFields({ ...fields, timeOut: event.target.value })} /></label>
               </div>
-              <label>Note<textarea className="text-input" required maxLength={500} disabled={busy} value={fields.note}
-                placeholder="Where did you work or what did you do that day?"
-                onChange={event => setFields({ ...fields, note: event.target.value })} /></label>
               <button className="btn btn-secondary" disabled={busy} type="submit">Save draft</button>
+              <div>
+                <strong>Upload one or more CSV files</strong>
+                <p>One row per day, up to 366 days. Use YYYY-MM-DD and 24-hour times.{' '}
+                  <a href="data:text/csv;charset=utf-8,Date,Time%20in,Time%20out%0D%0A" download="DTR.csv">Download CSV template</a>
+                </p>
+                <input type="file" multiple accept=".csv,text/csv" disabled={busy} aria-label="Upload DTR files"
+                  onChange={event => {
+                    const files = Array.from(event.target.files ?? []);
+                    event.target.value = '';
+                    if (files.length) void readFiles(files);
+                  }} />
+                {!!upload.length && <>
+                  <details>
+                    <summary>Preview {upload.length} day(s) for {board.name}</summary>
+                    <div style={{ maxHeight: 180, overflowY: 'auto' }}>
+                      {upload.map(row => <p key={row.date}>{row.date} · {row.timeIn}–{row.timeOut}</p>)}
+                    </div>
+                  </details>
+                  <p>Matching drafts and returned entries will move to this board and use the uploaded times. Recorded or submitted dates block the whole upload.</p>
+                  <div className="attendance-actions">
+                    <button type="button" className="btn btn-primary" disabled={busy} onClick={importDrafts}>Import as drafts</button>
+                    <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setUpload([])}>Cancel</button>
+                  </div>
+                </>}
+              </div>
             </form>
           ) : <p>Join a board owned by someone else to submit past hours for review.</p>}
           <div className="attendance-dtr-controls">
@@ -174,7 +242,7 @@ export function PastAttendanceEntry({ boards, accountId }: { boards: Board[]; ac
                     <button className="btn btn-secondary" type="button" disabled={busy} onClick={() => {
                       setBoardId(request.board_id);
                       setFields({ date: request.attendance_date, timeIn: request.time_in.slice(0, 5),
-                        timeOut: request.time_out.slice(0, 5), note: request.note });
+                        timeOut: request.time_out.slice(0, 5) });
                       setFeedback({ error: false, text: 'Entry loaded into the form above.' });
                     }}>Edit</button>
                     <button className="btn btn-secondary" type="button" disabled={busy}
@@ -230,7 +298,7 @@ export function PastAttendanceReview({ boardId, onApproved }: { boardId: string;
       {open && (
         <>
           <div className="attendance-controls">
-            <p>Check the dates, times, and notes before approving a month.</p>
+            <p>Check the dates and times before approving a month.</p>
             <button className="btn btn-secondary" type="button" disabled={busy} onClick={reload}>Refresh</button>
           </div>
           {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
@@ -248,7 +316,7 @@ export function PastAttendanceReview({ boardId, onApproved }: { boardId: string;
                   {requests.map(request => (
                     <li key={request.id}>
                       <strong>{request.attendance_date} · {request.time_in.slice(0, 5)}–{request.time_out.slice(0, 5)}</strong>
-                      <p>{request.note}</p>
+                      {request.note && <p>{request.note}</p>}
                       {returnId === request.id ? (
                         <form onSubmit={event => { event.preventDefault(); void review([request.id], false); }}>
                           <label>What needs changing?<textarea className="text-input" required maxLength={500} value={reason}
