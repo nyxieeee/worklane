@@ -271,6 +271,33 @@ Worklane features a touch-optimized mobile experience:
 
 ---
 
+## Attendance and OJT reports
+
+Open **Attendance** to work in a full-screen view. All times use Manila time.
+
+### Interns
+
+- Use **My records** to clock in on the board that will review your work. Time out sends the shift to that board for review, even if you switched boards. Your monthly DTR PDF includes the shift only after approval.
+- For missing days, open **DTR requests**, select the reviewing board, then enter times or choose CSV files. Choose **Submit for approval** or **Submit upload for approval**. Saved drafts stay private until you select their month and submit them.
+- In **Accomplishments**, choose the board and add one row per activity. Each submitted date needs a report on the same board. Adding or editing rows updates pending reviews automatically. For returned shifts, correct the report and choose **Resubmit report** in **DTR requests**. Approved reports are locked. A time block cannot overlap another on the same board.
+
+| Date | From | To | Accomplishment |
+| --- | --- | --- | --- |
+| 2026-12-17 | 08:30 | 10:30 | Tested the login form and documented three issues. |
+| 2026-12-17 | 10:30 | 11:15 | Rechecked the password reset fix. |
+
+### Board owners and admins
+
+Select the relevant board in the attendance toolbar.
+
+- **For approval** shows other members’ pending DTR requests. Compare the punches with each day’s work. One owner or admin can approve a shift or send it back with feedback. Bulk approval requires reports for every included shift. Your own requests appear under **My records**.
+- **Team attendance** shows daily status and the number of approved days during the selected month. Download member DTR PDFs here. **Calendar** provides a monthly view.
+- **OJT reports** shows all shared dates by default. Choose a month to narrow the totals. Select a member’s name for individual shifts and accomplishments. Use the CSV buttons to export totals, attendance details, or accomplishments for the current selection.
+
+Only official DTR dates count toward OJT totals. Hours come from approved time-in to time-out intervals. Accomplishment time blocks support review and do not add extra hours. Attendance follows Worklane’s shared daily record, so avoid adding totals from multiple boards together.
+
+---
+
 ## 📚 Related Documentation
 
 - 📘 **Roadmap & Gantt User Manual**: [`GANTT_USER_MANUAL.md`](GANTT_USER_MANUAL.md)

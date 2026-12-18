@@ -3405,7 +3405,6 @@ select option {
 }
 
 @media (max-width: 420px) {
-  .attendance-views { flex-wrap: nowrap; }
   .attendance-views button { padding-inline: 5px; }
   .attendance-views button svg { display: none; }
 }
@@ -3422,3 +3421,45 @@ select option {
   border-top: 1px solid hsl(var(--border));
 }
 .attendance-backfill-list p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Full-screen attendance workspace. Clock reminders retain their compact dialog. */
+.attendance-modal:not(.attendance-reminder) {
+  width: 100%; max-width: none; height: 100dvh; max-height: 100dvh;
+  border: 0; border-radius: 0; margin: 0;
+  --attendance-gutter: max(24px, calc((100vw - 1160px) / 2));
+}
+.attendance-modal:not(.attendance-reminder) :is(.attendance-header, .attendance-toolbar, .attendance-body) {
+  padding-inline: var(--attendance-gutter);
+}
+.attendance-modal:not(.attendance-reminder) .attendance-body { flex: 1; gap: 20px; padding-block: 24px 48px; }
+.attendance-toolbar { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.attendance-views { flex-wrap: wrap; box-shadow: none; padding: 0; gap: 6px; }
+.attendance-views button { font-size: 13px; }
+.attendance-modal .attendance-board-select { width: min(260px, 100%); }
+.attendance-modal .attendance-table { font-size: 13px; }
+.attendance-modal .attendance-table :is(td, th) { padding: 12px; }
+.attendance-modal .attendance-table td.ojt-text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 180px; }
+.ojt-description { flex: 1 1 280px; }
+.ojt-description textarea { width: 100%; resize: vertical; }
+.ojt-link, .attendance-dtr a { color: var(--att-accent); text-decoration: underline; text-underline-offset: 3px; }
+.attendance-dtr { padding: 18px; gap: 14px; min-width: 0; }
+.attendance-dtr-controls { min-width: 0; gap: 12px; }
+.attendance-dtr input[type=file] { max-width: 100%; margin-top: 8px; }
+.attendance-dtr input::file-selector-button { cursor: pointer; border: 1px solid var(--att-line); padding: 6px 10px; border-radius: 8px; margin-right: 8px; }
+@media (max-width: 1040px) {
+  .attendance-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .attendance-modal .attendance-board-select { width: 100%; max-width: none; }
+}
+@media (max-width: 620px), (max-height: 530px) {
+  .attendance-modal:not(.attendance-reminder) { --attendance-gutter: 14px; }
+  .attendance-views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
+  .attendance-views button { font-size: 12px; justify-content: center; }
+  .attendance-dtr { padding: 12px; }
+  .attendance-dtr-controls > label { flex: 1 1 135px; }
+  .attendance-dtr-controls .text-input { width: 100%; }
+}
+@media (max-height: 530px) {
+  .attendance-modal:not(.attendance-reminder) { overflow-y: auto; display: block; }
+  .attendance-modal:not(.attendance-reminder):not([open]) { display: none; }
+  .attendance-modal:not(.attendance-reminder) .attendance-body { overflow: visible; }
+}

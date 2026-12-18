@@ -1,6 +1,7 @@
+import { exportAttendance } from '../reports/attendanceExport';
 import { parseCSV } from '../imports/boq';
 import { parseAttendance, type Hours } from '../imports/attendance';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 import type { Board } from '../types';
 
@@ -10,15 +11,18 @@ type Request = {
   account_id: string;
   attendance_date: string;
   time_in: string;
-  time_out: string;
+  time_out: string | null;
+  source: 'manual' | 'clock';
+  revision: string;
+  report_blocks: { start: string; end: string; activity: string }[];
   note: string | null;
-  status: 'draft' | 'pending' | 'returned' | 'approved';
+  status: 'active' | 'draft' | 'pending' | 'returned' | 'approved';
   review_note: string | null;
   profile?: { name: string | null; email: string };
 };
 const emptyFields: Hours = { date: '', timeIn: '', timeOut: '' };
-const columns = 'id,board_id,account_id,attendance_date,time_in,time_out,note,status,review_note';
-const statusLabel = { draft: 'Draft', pending: 'Awaiting approval', returned: 'Returned', approved: 'Approved' };
+const columns = 'id,board_id,account_id,attendance_date,time_in,time_out,note,status,review_note,source,revision,report_blocks';
+const statusLabel = { active: 'Missing time out', draft: 'Draft', pending: 'Awaiting approval', returned: 'Returned', approved: 'Approved' };
 
 function messageFrom(error: unknown) {
   if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
@@ -27,7 +31,7 @@ function messageFrom(error: unknown) {
   return 'Could not update past attendance. Try again.';
 }
 
-function useRequests(key: string, accountId?: string, month?: string) {
+function useRequests(key: string, accountId?: string, month?: string, reviewerId?: string) {
   const [version, refresh] = useState(0);
   const [result, setResult] = useState<{ key: string; requests: Request[]; failed: boolean }>();
   useEffect(() => {
@@ -46,7 +50,7 @@ function useRequests(key: string, accountId?: string, month?: string) {
             ? tab.select(columns).eq('account_id', accountId).gte('attendance_date', `${month}-01`)
               .lt('attendance_date', nextMonth.toISOString().slice(0, 10))
             : tab.select(columns + ',profile:profiles!attendance_backfill_requests_account_id_fkey(name,email)')
-              .eq('board_id', key).eq('status', 'pending');
+              .eq('board_id', key).eq('status', 'pending').neq('account_id', reviewerId!);
           const { data, error } = await query.order('attendance_date').order('id')
             .range(offset, offset + pageSize - 1).abortSignal(controller.signal);
           if (controller.signal.aborted) return;
@@ -62,43 +66,58 @@ function useRequests(key: string, accountId?: string, month?: string) {
 
     void load();
     return () => controller.abort();
-  }, [key, accountId, month, version]);
-  return { result: result?.key === key ? result : undefined, reload: () => refresh(value => value + 1) };
+  }, [key, accountId, month, version, reviewerId]);
+  const reload = useCallback(() => refresh(value => value + 1), []);
+  return { result: result?.key === key ? result : undefined, reload };
 }
 
-export function PastAttendanceEntry({ boards, accountId, today, activeBoardId }: {
+export function PastAttendanceEntry({ boards, accountId, today, activeBoardId, email, clockStatus }: {
+  email: string; clockStatus?: string;
   today: string; activeBoardId?: string; boards: Board[]; accountId: string }) {
   const [open, setOpen] = useState(false);
   const [boardId, setBoardId] = useState(activeBoardId);
   const lastPastDate = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
   const [upload, setUpload] = useState<Hours[]>([]);
-  const board = boards.find(item => item.id === boardId) ?? boards[0];
-  const [month, setMonth] = useState(lastPastDate.slice(0, 7));
+  const reviewingBoards = boards.filter(item => item.createdBy && item.createdBy.trim().toLowerCase() !== email.trim().toLowerCase());
+  const board = reviewingBoards.find(item => item.id === boardId) ?? reviewingBoards[0];
+  const [month, setMonth] = useState(today.slice(0, 7));
   const [fields, setFields] = useState(emptyFields);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string }>();
-  const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month <= lastPastDate.slice(0, 7);
+  const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month <= today.slice(0, 7);
   const { result, reload } = useRequests(open && validMonth ? `mine/${month}` : '', accountId, month);
+  useEffect(() => { reload(); }, [clockStatus, reload]);
   const drafts = result?.requests.filter(request => request.status === 'draft' && request.board_id === board?.id) ?? [];
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!board || busy) return;
+  async function save(rows: Hours[], submit: boolean, fromFile: boolean) {
+    if (!board || busy || !rows.length) return;
     setBusy(true);
+    setFeedback(undefined);
     try {
-      const { error } = await supabase.rpc('attendance_backfill_save', {
-        p_board_id: board.id, p_date: fields.date, p_in: fields.timeIn, p_out: fields.timeOut, p_note: null,
-      });
+      const { data, error } = await supabase.rpc(
+        submit ? 'attendance_backfill_send' : 'attendance_backfill_import',
+        { p_board_id: board.id, p_rows: rows }
+      );
       if (error) throw error;
-      setMonth(fields.date.slice(0, 7));
-      setFields(emptyFields);
-      setFeedback({ error: false, text: 'Draft saved. Submit the month when you’re ready.' });
+      const months = [...new Set(rows.map(row => row.date.slice(0, 7)))];
+      setMonth(months[0]);
+      setFeedback({ error: false, text: submit
+        ? `Sent ${data} ${data === 1 ? 'entry' : 'entries'} to ${board.name} for approval.`
+        : `Drafts saved privately. Submit each month for approval — ${months.join(', ')}.` });
+      if (fromFile) setUpload([]);
+      else setFields(emptyFields);
       reload();
     } catch (error) {
       setFeedback({ error: true, text: messageFrom(error) });
     } finally {
       setBusy(false);
     }
+  }
+
+  function saveManual(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const button = (event.nativeEvent as SubmitEvent).submitter;
+    void save([fields], button?.getAttribute('value') === 'send', false);
   }
 
   async function readFiles(files: File[]) {
@@ -126,24 +145,6 @@ export function PastAttendanceEntry({ boards, accountId, today, activeBoardId }:
     }
   }
 
-  async function importDrafts() {
-    if (!board || busy || !upload.length) return;
-    setBusy(true);
-    try {
-      const { error } = await supabase.rpc('attendance_backfill_import', { p_board_id: board.id, p_rows: upload });
-      if (error) throw error;
-      const months = [...new Set(upload.map(row => row.date.slice(0, 7)))];
-      setMonth(months[0]);
-      setFeedback({ error: false, text: `Saved ${upload.length} draft(s). Submit each month for approval — ${months.join(', ')}.` });
-      setUpload([]);
-      reload();
-    } catch (error) {
-      setFeedback({ error: true, text: messageFrom(error) });
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function submitMonth() {
     if (!board || !drafts.length || busy) return;
     setBusy(true);
@@ -159,6 +160,18 @@ export function PastAttendanceEntry({ boards, accountId, today, activeBoardId }:
     } finally {
       setBusy(false);
     }
+  }
+
+  async function resubmit(id: string) {
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc('attendance_resubmit', { p_id: id });
+      if (error) throw error;
+      setFeedback({ error: false, text: 'Report sent back for review.' });
+      reload();
+    } catch (error) {
+      setFeedback({ error: true, text: messageFrom(error) });
+    } finally { setBusy(false); }
   }
 
   async function discard(id: string) {
@@ -177,15 +190,15 @@ export function PastAttendanceEntry({ boards, accountId, today, activeBoardId }:
 
   return (
     <details className="attendance-dtr" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>Update DTR · Manual entry or CSV upload</summary>
+      <summary>DTR requests · Status, manual entry or CSV upload</summary>
       {open && (
         <>
-          <p>Add missing days through yesterday in Manila time. Approved entries appear in your DTR.</p>
+          <p>Add missing days through yesterday in Manila time. Add accomplishments for each date on the reviewing board. Only approved shifts appear in your official DTR.</p>
           {board ? (
-            <form onSubmit={save} className="attendance-backfill-form">
+            <form onSubmit={saveManual} className="attendance-backfill-form">
               <label>Reviewing board
                 <select className="text-input" value={board.id} disabled={busy} onChange={event => setBoardId(event.target.value)}>
-                  {boards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  {reviewingBoards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </label>
               <div className="attendance-dtr-controls">
@@ -196,7 +209,10 @@ export function PastAttendanceEntry({ boards, accountId, today, activeBoardId }:
                 <label>Time out<input className="text-input" type="time" required disabled={busy}
                   value={fields.timeOut} onChange={event => setFields({ ...fields, timeOut: event.target.value })} /></label>
               </div>
-              <button className="btn btn-secondary" disabled={busy} type="submit">Save draft</button>
+              <div className="attendance-actions">
+                <button className="btn btn-primary" disabled={busy} type="submit" value="send">Submit for approval</button>
+                <button className="btn btn-secondary" disabled={busy} type="submit" value="draft">Save draft</button>
+              </div>
               <div>
                 <strong>Upload one or more CSV files</strong>
                 <p>One row per day, up to 366 days. Use YYYY-MM-DD and 24-hour times.{' '}
@@ -217,7 +233,8 @@ export function PastAttendanceEntry({ boards, accountId, today, activeBoardId }:
                   </details>
                   <p>Matching drafts and returned entries will move to this board and use the uploaded times. Recorded or submitted dates block the whole upload.</p>
                   <div className="attendance-actions">
-                    <button type="button" className="btn btn-primary" disabled={busy} onClick={importDrafts}>Import as drafts</button>
+                    <button type="button" className="btn btn-primary" disabled={busy} onClick={() => save(upload, true, true)}>Submit upload for approval</button>
+                    <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => save(upload, false, true)}>Import as drafts</button>
                     <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setUpload([])}>Cancel</button>
                   </div>
                 </>}
@@ -225,24 +242,33 @@ export function PastAttendanceEntry({ boards, accountId, today, activeBoardId }:
             </form>
           ) : <p>Join a board owned by someone else to submit past hours for review.</p>}
           <div className="attendance-dtr-controls">
+            <button className="btn btn-secondary" type="button" disabled={!result?.requests.length} onClick={() =>
+              exportAttendance('My requests ' + month, [['Board','Date','Time in','Time out','Status','Feedback'],
+                ...(result?.requests ?? []).map(r => [boards.find(b => b.id === r.board_id)?.name ?? 'Previous board',r.attendance_date,r.time_in,r.time_out ?? '',r.status,r.review_note ?? ''])])}>Export requests CSV</button>
             <label>Submission month<input className="text-input" type="month" placeholder="YYYY-MM"
-              value={month} max={lastPastDate.slice(0, 7)} disabled={busy} onChange={event => setMonth(event.target.value)} /></label>
+              value={month} max={today.slice(0, 7)} disabled={busy} onChange={event => setMonth(event.target.value)} /></label>
             {board && <button className="btn btn-primary" type="button" disabled={busy || !drafts.length}
-              onClick={submitMonth}>Submit {drafts.length ? `${drafts.length} ` : ''}{drafts.length === 1 ? 'draft' : 'drafts'} for {board.name}</button>}
+              onClick={submitMonth}>Submit for approval · {drafts.length ? `${drafts.length} ` : ''}{drafts.length === 1 ? 'draft' : 'drafts'} for {board.name}</button>}
           </div>
           {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
           {result?.failed ? <button className="btn btn-secondary" onClick={reload}>Retry loading entries</button>
             : result?.requests.map(request => (
               <div key={request.id} className="attendance-backfill-row">
-                <strong>{request.attendance_date} · {request.time_in.slice(0, 5)}–{request.time_out.slice(0, 5)}</strong>
-                <p>{statusLabel[request.status]} · {boards.find(item => item.id === request.board_id)?.name ?? 'Previous board'}</p>
+                <strong>{request.attendance_date} · {request.time_in.slice(0, 5)}–{request.time_out?.slice(0, 5) ?? ''}</strong>
+                <p>{request.status === 'active' && request.attendance_date === today ? 'Timed in' : statusLabel[request.status]} · {boards.find(item => item.id === request.board_id)?.name ?? 'Previous board'}</p>
                 {request.review_note && <p>Reviewer feedback: {request.review_note}</p>}
-                {(request.status === 'draft' || request.status === 'returned') && (
+                {request.status === 'pending' && !request.report_blocks.length &&
+                  <p>Add a time block in Accomplishments for this board and date. The review queue will update automatically.</p>}
+                {request.status === 'returned' && <>
+                  <p>Update Accomplishments for this date before resubmitting.</p>
+                  <button className="btn btn-primary" disabled={busy} onClick={() => resubmit(request.id)}>Resubmit report</button>
+                </>}
+                {request.source === 'manual' && (request.status === 'draft' || request.status === 'returned') && (
                   <div className="attendance-actions">
                     <button className="btn btn-secondary" type="button" disabled={busy} onClick={() => {
                       setBoardId(request.board_id);
                       setFields({ date: request.attendance_date, timeIn: request.time_in.slice(0, 5),
-                        timeOut: request.time_out.slice(0, 5) });
+                        timeOut: request.time_out?.slice(0, 5) ?? '' });
                       setFeedback({ error: false, text: 'Entry loaded into the form above.' });
                     }}>Edit</button>
                     <button className="btn btn-secondary" type="button" disabled={busy}
@@ -257,13 +283,23 @@ export function PastAttendanceEntry({ boards, accountId, today, activeBoardId }:
   );
 }
 
-export function PastAttendanceReview({ boardId, onApproved }: { boardId: string; onApproved: () => void }) {
-  const [open, setOpen] = useState(false);
+export function PastAttendanceReview({ boardId, reviewerId }: { boardId: string; reviewerId: string }) {
   const [busy, setBusy] = useState(false);
   const [returnId, setReturnId] = useState<string>();
   const [reason, setReason] = useState('');
   const [feedback, setFeedback] = useState<{ error: boolean; text: string }>();
-  const { result, reload } = useRequests(open ? boardId : '');
+  const { result, reload } = useRequests(boardId, undefined, undefined, reviewerId);
+  useEffect(() => {
+    if (busy || returnId) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') reload();
+    }, 30000);
+    window.addEventListener('focus', reload);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', reload);
+    };
+  }, [busy, returnId, reload]);
   const groups = new Map<string, Request[]>();
   for (const request of result?.requests ?? []) {
     const key = `${request.account_id}/${request.attendance_date.slice(0, 7)}`;
@@ -272,16 +308,16 @@ export function PastAttendanceReview({ boardId, onApproved }: { boardId: string;
     groups.set(key, group);
   }
 
-  async function review(ids: string[], approve: boolean) {
+  async function review(requests: Request[], approve: boolean) {
     if (busy) return;
     setBusy(true);
     try {
       const { data, error } = await supabase.rpc('attendance_backfill_review', {
-        p_board_id: boardId, p_ids: ids, p_approve: approve, p_note: approve ? null : reason,
+        p_board_id: boardId, p_ids: requests.map(r => r.id), p_revisions: requests.map(r => r.revision),
+        p_approve: approve, p_note: approve ? null : reason,
       });
       if (error) throw error;
-      setFeedback({ error: false, text: approve ? `Approved ${data} entries.` : 'Entry returned to the member.' });
-      if (approve) onApproved();
+      setFeedback({ error: false, text: approve ? `Approved ${data} ${data === 1 ? 'entry' : 'entries'}.` : 'Entry returned to the member.' });
       setReturnId(undefined);
       setReason('');
       reload();
@@ -293,48 +329,60 @@ export function PastAttendanceReview({ boardId, onApproved }: { boardId: string;
   }
 
   return (
-    <details className="attendance-dtr" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>Review past hours</summary>
-      {open && (
-        <>
-          <div className="attendance-controls">
-            <p>Check the dates and times before approving a month.</p>
-            <button className="btn btn-secondary" type="button" disabled={busy} onClick={reload}>Refresh</button>
-          </div>
-          {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-          {result?.failed ? <p role="alert">Could not load the review queue.</p>
-            : !result ? <p role="status">Loading submissions…</p>
-            : !groups.size ? <p>No submissions awaiting approval.</p>
-            : Array.from(groups, ([key, requests]) => (
-              <section className="attendance-backfill-row" key={key}>
-                <div className="attendance-controls">
-                  <h4>{requests[0].profile?.name || requests[0].profile?.email || 'Board member'} · {key.split('/')[1]}</h4>
-                  <button className="btn btn-primary" type="button" disabled={busy || !!returnId}
-                    onClick={() => review(requests.map(request => request.id), true)}>Approve {requests.length} entries</button>
-                </div>
-                <ul className="attendance-backfill-list">
-                  {requests.map(request => (
-                    <li key={request.id}>
-                      <strong>{request.attendance_date} · {request.time_in.slice(0, 5)}–{request.time_out.slice(0, 5)}</strong>
-                      {request.note && <p>{request.note}</p>}
-                      {returnId === request.id ? (
-                        <form onSubmit={event => { event.preventDefault(); void review([request.id], false); }}>
-                          <label>What needs changing?<textarea className="text-input" required maxLength={500} value={reason}
-                            disabled={busy} onChange={event => setReason(event.target.value)} /></label>
-                          <div className="attendance-actions">
-                            <button className="btn btn-secondary" type="button" disabled={busy} onClick={() => setReturnId(undefined)}>Cancel</button>
-                            <button className="btn btn-primary" type="submit" disabled={busy || !reason.trim()}>Send back</button>
-                          </div>
-                        </form>
-                      ) : <button className="btn btn-secondary" type="button" disabled={busy || !!returnId}
-                        onClick={() => { setReason(''); setReturnId(request.id); }}>Send back</button>}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-        </>
-      )}
-    </details>
+    <section aria-label="DTR submissions">
+      <div className="attendance-controls">
+        <p>Check each shift against its accomplishment report. Approval posts the times to the official DTR.</p>
+        <button className="btn btn-secondary" disabled={!result?.requests.length} onClick={() =>
+          exportAttendance('Pending attendance', [['Member','Date','Time in (Manila)','Time out (Manila)','Accomplishments'],
+            ...(result?.requests ?? []).map(r => [r.profile?.name || r.profile?.email || r.account_id,r.attendance_date,r.time_in,r.time_out ?? '',
+              r.report_blocks.map(b => b.start + '–' + b.end + ' ' + b.activity).join('\n')])])}>Export CSV</button>
+        <button className="btn btn-secondary" type="button" disabled={busy} onClick={reload}>Refresh</button>
+      </div>
+      {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+      {result?.failed ? <p role="alert">Could not load the review queue.</p>
+        : !result ? <p role="status">Loading submissions…</p>
+        : !groups.size ? <p>No submissions to review on this board. Drafts stay private until submitted. Your own requests appear in My records.</p>
+        : Array.from(groups, ([key, requests]) => (
+          <section className="attendance-backfill-row" key={key}>
+            <div className="attendance-controls">
+              <h4>{requests[0].profile?.name || requests[0].profile?.email || 'Board member'} · {key.split('/')[1]}</h4>
+              {requests.length > 1 && <button className="btn btn-primary" type="button"
+                disabled={busy || !!returnId || requests.some(r => !r.report_blocks.length)}
+                onClick={() => review(requests, true)}>Approve all {requests.length} shifts</button>}
+            </div>
+            <ul className="attendance-backfill-list">
+              {requests.map(request => (
+                <li key={request.id}>
+                  <strong>{request.attendance_date} · {request.time_in.slice(0, 5)}–{request.time_out?.slice(0, 5) ?? ''}</strong>
+                  <p>{request.source === 'clock' ? 'Clock punches' : 'Manual or uploaded DTR'}</p>
+                  {request.note && <p>{request.note}</p>}
+                  {request.report_blocks.length ? <div className="attendance-table-wrap">
+                    <table className="attendance-table">
+                      <thead><tr><th>From</th><th>To</th><th>Accomplishment</th></tr></thead>
+                      <tbody>{request.report_blocks.map(block => <tr key={block.start}>
+                        <td>{block.start}</td><td>{block.end}</td><td className="ojt-text">{block.activity}</td>
+                      </tr>)}</tbody>
+                    </table>
+                  </div> : <p>Waiting for this member’s accomplishment report.</p>}
+                  {returnId !== request.id && <button className="btn btn-primary" type="button"
+                    disabled={busy || !!returnId || !request.report_blocks.length}
+                    onClick={() => review([request], true)}>Approve shift</button>}
+                  {returnId === request.id ? (
+                    <form onSubmit={event => { event.preventDefault(); void review([request], false); }}>
+                      <label>What needs changing?<textarea className="text-input" required maxLength={500} value={reason}
+                        disabled={busy} onChange={event => setReason(event.target.value)} /></label>
+                      <div className="attendance-actions">
+                        <button className="btn btn-secondary" type="button" disabled={busy} onClick={() => setReturnId(undefined)}>Cancel</button>
+                        <button className="btn btn-primary" type="submit" disabled={busy || !reason.trim()}>Send back</button>
+                      </div>
+                    </form>
+                  ) : <button className="btn btn-secondary" type="button" disabled={busy || !!returnId}
+                    onClick={() => { setReason(''); setReturnId(request.id); }}>Send back</button>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+    </section>
   );
 }

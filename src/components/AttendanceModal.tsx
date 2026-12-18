@@ -1,5 +1,7 @@
+import OjtReport from './OjtReport';
+import { exportAttendance } from '../reports/attendanceExport';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Clock, LogIn, LogOut, Users, X } from 'lucide-react';
+import { Calendar, ClipboardCheck, ChevronLeft, ChevronRight, Clock, LogIn, LogOut, Users, X } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { useToastStore } from '../store/useToastStore';
 import AttendanceDtrDownload from './AttendanceDtrDownload';
@@ -9,6 +11,10 @@ import type { Board } from '../types';
 type Punch = 'in' | 'out';
 
 interface Entry {
+  board_id?: string;
+  status?: 'active' | 'pending' | 'returned';
+  has_report?: boolean;
+  review_note?: string;
   source?: 'clock' | 'manual';
   time_in: string;
   time_out: string | null;
@@ -24,7 +30,7 @@ interface Today {
 interface Report {
   today: string;
   roster: { id: string; name: string; joined_on: string; sharing: boolean }[];
-  daily: { id: string; name: string; sharing: boolean; time_in: string | null; time_out: string | null; source?: 'clock' | 'manual' }[];
+  daily: { id: string; name: string; sharing: boolean; time_in: string | null; time_out: string | null; source?: 'clock' | 'manual'; status?: string }[];
   presence: { id: string; name: string; time_in: string; online: boolean }[];
   month: { account_id: string; attendance_date: string }[];
 }
@@ -181,8 +187,8 @@ function AttendanceCalendar({ month, date, today, roster, punches, loading, onDa
   );
 }
 
-function TeamAttendance({ isOwner, board, account, today, update, panel, onShowTeam }: {
-  isOwner: boolean; board: Board; account: { id: string; name: string }; today: string; update: number;
+function TeamAttendance({ board, account, today, update, panel, onShowTeam }: {
+  board: Pick<Board, 'id' | 'name'>; account: { id: string; name: string }; today: string; update: number;
   panel: 'team' | 'calendar'; onShowTeam: () => void;
 }) {
   const boardId = board.id;
@@ -236,16 +242,31 @@ function TeamAttendance({ isOwner, board, account, today, update, panel, onShowT
     setSelectedMonth(value.slice(0, 7) + '-01');
   }
 
+  const days = new Map<string, number>();
+  for (const row of punches?.month ?? []) days.set(row.account_id, (days.get(row.account_id) ?? 0) + 1);
   if (panel === 'calendar') return calendar && (
+    <>
+    <div className="attendance-controls"><h3>Monthly attendance</h3>
+      <button className="btn btn-secondary" disabled={!punches} onClick={() => {
+        const names = new Map(calendar.roster.map(p => [p.id, p.name]));
+        exportAttendance(board.name + ' ' + month.slice(0, 7), [['Member', 'Date timed in'],
+          ...(punches?.month ?? []).map(r => [names.get(r.account_id) ?? '', r.attendance_date])]);
+      }}>Export calendar CSV</button></div>
     <AttendanceCalendar month={month} date={date} today={today} roster={calendar.roster}
       punches={punches?.month ?? []} loading={!punches} onMonth={setSelectedMonth}
       onDate={value => { selectDate(value); onShowTeam(); }} />
+    </>
   );
 
   return (
     <>
       <div className="attendance-controls">
         <h3>{date === today ? 'Team attendance today' : 'Team attendance'}</h3>
+        <button className="btn btn-secondary" disabled={!report} onClick={() => exportAttendance(board.name + ' ' + date, [
+          ['Member','Date','Time in (Manila)','Time out (Manila)','Recorded time','Approved days this month','Status'],
+          ...(report?.daily ?? []).map(m => [m.name,date,formatTime(m.time_in),formatTime(m.time_out),formatDuration(m.time_in,m.time_out),
+            days.get(m.id) ?? 0, m.status === 'pending' ? 'Pending review' : m.status === 'returned' ? 'Returned' : !m.sharing ? 'Not sharing' : m.time_out ? 'Completed' : m.time_in ? 'Open' : 'No time in']),
+        ])}>Export day CSV</button>
         <label>Date <input type="date" className="text-input" value={date} max={today}
           onChange={event => { if (event.target.value && event.target.value <= today) selectDate(event.target.value); }} /></label>
       </div>
@@ -259,12 +280,12 @@ function TeamAttendance({ isOwner, board, account, today, update, panel, onShowT
           {daily.length ? (
             <div className="attendance-table-wrap">
               <table className="attendance-table">
-                <thead><tr><th>Member</th><th>Time in</th><th>Time out</th><th>Recorded time</th><th>Status</th></tr></thead>
+                <thead><tr><th>Member</th><th>Time in</th><th>Time out</th><th>Recorded time</th><th>Approved days this month</th><th>Status</th></tr></thead>
                 <tbody>{daily.map(member => (
                   <tr key={member.id}><td>{member.name}</td><td>{formatTime(member.time_in)}</td>
                     <td>{formatTime(member.time_out)}</td><td>{formatDuration(member.time_in, member.time_out)}</td>
-                    <td><span className={`attendance-badge ${member.time_out ? 'is-complete' : date < today ? 'is-missing' : 'is-active'}`}>
-                      {member.source === 'manual' ? 'Manual, approved' : member.time_out ? 'Timed out' : date < today ? 'Missing time out' : 'Timed in'}
+                    <td>{days.get(member.id) ?? 0}</td><td><span className={`attendance-badge ${member.time_out ? 'is-complete' : date < today ? 'is-missing' : 'is-active'}`}>
+                      {member.status === 'pending' ? 'Pending review' : member.status === 'returned' ? 'Returned' : member.source === 'manual' ? 'Manual, approved' : member.time_out ? 'Timed out' : date < today ? 'Missing time out' : 'Timed in'}
                     </span></td></tr>
                 ))}</tbody>
               </table>
@@ -284,8 +305,7 @@ function TeamAttendance({ isOwner, board, account, today, update, panel, onShowT
           )}
         </>
       )}
-      {isOwner && <PastAttendanceReview boardId={board.id} onApproved={() => setRetry(value => value + 1)} />}
-      {isOwner && calendar && <AttendanceDtrDownload today={today} account={account}
+      {calendar && <AttendanceDtrDownload today={today} account={account}
         board={{ id: board.id, name: board.name, members: calendar.roster }} />}
       <section>
         <h3>Today's timed-in accounts</h3>
@@ -327,6 +347,9 @@ function PersonalAttendanceHistory({ today }: { today: string }) {
     <section>
       <div className="attendance-controls">
         <h3>{date ? 'Attendance history' : 'Recent records'}</h3>
+        <button className="btn btn-secondary" disabled={date === today || !current?.entries.length} onClick={() =>
+          exportAttendance('My attendance ' + (date || today), [['Date','Time in (Manila)','Time out (Manila)','Recorded time'],
+            ...(current?.entries ?? []).map(r => [r.attendance_date,formatTime(r.time_in),formatTime(r.time_out),formatDuration(r.time_in,r.time_out)])])}>Export CSV</button>
         <label>Find a date <input type="date" className="text-input" value={date} max={today}
           onChange={event => setDate(event.target.value)} /></label>
         {date && <button className="btn btn-secondary" onClick={() => setDate('')}>Show recent</button>}
@@ -358,7 +381,7 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
   const configured = isSupabaseConfigured();
   const showToast = useToastStore(state => state.showToast);
   const [selection, setSelection] = useState<string>();
-  const [panel, setPanel] = useState<'mine' | 'team' | 'calendar'>('mine');
+  const [panel, setPanel] = useState<'mine' | 'team' | 'calendar' | 'approval' | 'ojt' | 'work'>('mine');
   const [confirmOut, setConfirmOut] = useState<{ date: string; boardId: string }>();
   const [remindAt, setRemindAt] = useState(0);
   const [today, setToday] = useState<Today | null>(null);
@@ -370,11 +393,24 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
   const personalBoard = boards.find(item => item.id === activeBoardId) ?? boards[0];
   const identity = email.trim().toLowerCase();
   const owns = (item: Board) => !!identity && item.createdBy?.trim().toLowerCase() === identity;
-  const teamBoards = boards.filter(item => owns(item) || (identity && item.members?.some(
+  const [managed, setManaged] = useState<Pick<Board, 'id' | 'name'>[]>();
+  const [workId, chooseWork] = useState<string>();
+  useEffect(() => {
+    if (!configured || !open) { setManaged(undefined); return; }
+    const controller = new AbortController();
+    void supabase.rpc('attendance_managed_boards').abortSignal(controller.signal).then(({ data, error }) => {
+      if (!controller.signal.aborted && !error) setManaged(data);
+    });
+    return () => controller.abort();
+  }, [configured, open, userId]);
+  const teamBoards = managed ?? boards.filter(item => owns(item) || (identity && item.members?.some(
     member => member.role === 'admin' && member.email?.trim().toLowerCase() === identity
   )));
   const teamBoard = teamBoards.find(item => item.id === (selection ?? activeBoardId)) ?? teamBoards[0];
-  const shownPanel = teamBoard ? panel : 'mine';
+  const shownPanel = (teamBoard || panel === 'work') ? panel : 'mine';
+  const clockBoard = boards.find(item => item.id === today?.entry?.board_id) ?? personalBoard;
+  const workBoard = boards.find(item => item.id === workId) ?? clockBoard;
+  const selectedBoard = shownPanel === 'work' ? workBoard : teamBoard;
   const confirming = confirmOut?.date === today?.today && confirmOut?.boardId === personalBoard?.id
     && !!today?.entry && !today.entry.time_out;
   const scheduled = activeBoardId ? promptFor(today) : null;
@@ -459,7 +495,7 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
       if (error) throw error;
       setToday(data);
       setConfirmOut(undefined);
-      showToast(action === 'in' ? 'Time in recorded.' : 'Time out recorded.', 'success');
+      showToast(action === 'in' ? 'Time in captured. Approval is required for DTR credit.' : 'Shift sent for report review.', 'success');
       channel.current?.postMessage('refresh');
     } catch {
       setPunchError('Could not confirm your attendance. Please try again.');
@@ -477,7 +513,7 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
         <span>{dateFormat.format(new Date(today.server_now))} · Manila time</span>
       </div>
       {scheduled === 'out' && (
-        <p>You’ve been timed in for {formatDuration(today.entry?.time_in ?? null, today.server_now)}. Timing out closes today’s record.</p>
+        <p>You’ve been timed in for {formatDuration(today.entry?.time_in ?? null, today.server_now)}. Timing out sends your shift for review.</p>
       )}
       {punchError && <p role="alert">{punchError}</p>}
       <div className="attendance-actions">
@@ -491,19 +527,25 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
   }
 
   if (!open) return null;
-  const toolbar = configured && teamBoard && (
+  const toolbar = configured && (
     <div className="attendance-toolbar">
       <nav className="attendance-views" aria-label="Attendance views">
         <button aria-pressed={shownPanel === 'mine'} onClick={() => setPanel('mine')}><Clock size={15} aria-hidden="true" />My records</button>
-        <button aria-pressed={shownPanel === 'team'} onClick={() => setPanel('team')}><Users size={15} aria-hidden="true" />Team attendance</button>
-        <button aria-pressed={shownPanel === 'calendar'} onClick={() => setPanel('calendar')}><Calendar size={15} aria-hidden="true" />Calendar</button>
+        {workBoard && <button aria-pressed={shownPanel === 'work'} onClick={() => setPanel('work')}>Accomplishments</button>}
+        {teamBoard && <>
+          <button aria-pressed={shownPanel === 'team'} onClick={() => setPanel('team')}><Users size={15} aria-hidden="true" />Team attendance</button>
+          <button aria-pressed={shownPanel === 'calendar'} onClick={() => setPanel('calendar')}><Calendar size={15} aria-hidden="true" />Calendar</button>
+          <button aria-pressed={shownPanel === 'approval'} onClick={() => setPanel('approval')}><ClipboardCheck size={15} aria-hidden="true" />For approval</button>
+          <button aria-pressed={shownPanel === 'ojt'} onClick={() => setPanel('ojt')}>OJT reports</button>
+        </>}
       </nav>
-      {shownPanel !== 'mine' && (
-        <select aria-label="Board or roadmap" className="text-input attendance-board-select" value={teamBoard.id} onChange={event => {
-          setSelection(event.target.value);
+      {shownPanel !== 'mine' && selectedBoard && (
+        <select aria-label="Board or roadmap" className="text-input attendance-board-select" value={selectedBoard.id} onChange={event => {
+          if (shownPanel === 'work') chooseWork(event.target.value);
+          else setSelection(event.target.value);
           setConfirmOut(undefined);
         }}>
-          {teamBoards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {(shownPanel === 'work' ? boards : teamBoards).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       )}
     </div>
@@ -511,7 +553,7 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
 
   return (
     <AttendanceDialog title="Attendance" view={shownPanel} toolbar={toolbar}
-      onClose={() => { setSelection(undefined); setPanel('mine'); setConfirmOut(undefined); onClose(); }}>
+      onClose={() => { chooseWork(undefined); setSelection(undefined); setPanel('mine'); setConfirmOut(undefined); onClose(); }}>
       {!configured ? <p>Attendance requires a connected Supabase workspace.</p> : (
         <>
           {shownPanel === 'mine' ? (
@@ -523,8 +565,17 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
                 </div>
                 {loadFailed ? <p role="alert">Could not load your attendance.</p> : today ? (
                   <>
-                    <p className={`attendance-badge ${today.entry?.time_out ? 'is-complete' : today.entry ? 'is-active' : ''}`}>{today.entry?.time_out ? 'Timed out for today' : today.entry ? 'Timed in' : personalBoard ? 'Ready to time in' : 'Join a board to time in'}</p>
+                    <p className={`attendance-badge ${today.entry?.time_out ? 'is-complete' : today.entry ? 'is-active' : ''}`}>{today.entry?.status === 'pending' ? 'Awaiting report approval' : today.entry?.status === 'returned' ? 'Report returned' : today.entry?.time_out ? 'Approved' : today.entry ? 'Timed in' : personalBoard ? 'Ready to time in' : 'Join a board to time in'}</p>
                     <AttendanceTimes entry={today.entry} now={today.server_now} />
+                    {clockBoard && (!today.entry?.time_out || today.entry.status) && (
+                      <div className="attendance-controls">
+                        <p>Reviewing board · <strong>{clockBoard.name}</strong>. Your DTR updates after an owner or admin approves the report.</p>
+                        <button className="btn btn-secondary" onClick={() => { chooseWork(clockBoard.id); setPanel('work'); }}>
+                          {today.entry?.has_report ? 'View accomplishments' : 'Add accomplishments'}
+                        </button>
+                      </div>
+                    )}
+                    {today.entry?.status === 'returned' && <p>Reviewer feedback: {today.entry.review_note}. Update your report and resubmit in DTR requests below.</p>}
                     {personalBoard && !today.entry?.time_out && !confirming && (
                       <button className="btn btn-primary" disabled={saving} onClick={() => {
                         if (!today.entry) void punch('in', personalBoard.id);
@@ -537,7 +588,7 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
                     {personalBoard && confirming && (
                       <div className="attendance-confirm" role="group" aria-label="Confirm time out">
                         <h4>Time out now?</h4>
-                        <p>You’ve been timed in for {formatDuration(today.entry?.time_in ?? null, today.server_now)}. Timing out closes today’s record. You can time in again tomorrow.</p>
+                        <p>You’ve been timed in for {formatDuration(today.entry?.time_in ?? null, today.server_now)}. Timing out sends your shift for review. You can time in again tomorrow.</p>
                         <div className="attendance-actions">
                           <button className="btn btn-secondary" autoFocus disabled={saving} onClick={() => setConfirmOut(undefined)}>Stay timed in</button>
                           <button className="btn btn-primary" disabled={saving} onClick={() => punch('out', personalBoard.id)}>
@@ -553,14 +604,18 @@ export default function AttendanceModal({ boards, activeBoardId, userId, name, e
               </section>
               {today && <>
                 <AttendanceDtrDownload today={today.today} account={{ id: userId, name: name || email }} />
-                <PastAttendanceEntry today={today.today} activeBoardId={activeBoardId} accountId={userId} boards={boards.filter(item => item.createdBy
-                  && item.createdBy.trim().toLowerCase() !== email.trim().toLowerCase())} />
+                <PastAttendanceEntry email={email} clockStatus={today.entry?.status} today={today.today} activeBoardId={clockBoard?.id} accountId={userId} boards={boards} />
                 <PersonalAttendanceHistory today={today.today} />
               </>}
             </>
+          ) : shownPanel === 'work' || shownPanel === 'ojt' ? (
+            selectedBoard && today ? <OjtReport key={shownPanel + selectedBoard.id} board={selectedBoard} today={today.today}
+              team={shownPanel === 'ojt'} name={name || email} /> : <p>{loadFailed ? 'Could not load attendance.' : 'Loading…'}</p>
+          ) : shownPanel === 'approval' ? teamBoard && (
+            <PastAttendanceReview key={teamBoard.id} boardId={teamBoard.id} reviewerId={userId} />
           ) : teamBoard && (
             <>
-              {today && <TeamAttendance isOwner={owns(teamBoard)} key={teamBoard.id} board={teamBoard} account={{ id: userId, name: name || email }} today={today.today} update={update}
+              {today && <TeamAttendance key={teamBoard.id} board={teamBoard} account={{ id: userId, name: name || email }} today={today.today} update={update}
                 panel={shownPanel} onShowTeam={() => setPanel('team')} />}
             </>
           )}

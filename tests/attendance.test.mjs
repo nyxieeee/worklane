@@ -26,3 +26,17 @@ test('rejects invalid, duplicate, current and future days and invalid times', ()
   for (const times of ['09:00,08:00', '9:00,09:00', '09:60,17:00', '09:00,24:00', '09:00,'])
     assert.throws(() => parse('2026-12-17,' + times));
 });
+
+const { attendanceTotals, loggedTime, attendanceCsv } = load('../reports/attendanceExport');
+test('counts open shifts as days without awarding hours, including totals over 24 hours', () => {
+  const shifts = [1, 2, 3, 4].map(day => ({
+    time_in: `2026-12-0${day}T08:30:00+08:00`, time_out: `2026-12-0${day}T17:00:00+08:00`,
+  }));
+  const totals = attendanceTotals([...shifts, { time_in: '2026-12-05T08:30:00+08:00', time_out: null }]);
+  assert.deepEqual(totals, { days: 5, seconds: 122400, incomplete: 1 });
+  assert.equal(loggedTime(totals.seconds), '34h 0m 0s');
+});
+test('exports quoted multiline accomplishments and escapes spreadsheet formulas', () => {
+  assert.equal(attendanceCsv([['A, B', 'Tested "forms"\nand login', '=1+1']]),
+    `"A, B","Tested ""forms""\nand login","'=1+1"`);
+});
